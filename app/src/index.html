@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; style-src 'self' 'unsafe-inline'; connect-src *">
+<title>Sala da Família</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <aside id="side">
+    <div class="brand"><span class="dot"></span> Sala da Família</div>
+    <div class="sec">Na sala <span id="count">0</span></div>
+    <ul id="people"></ul>
+    <div id="status" class="status">Conectando...</div>
+  </aside>
+  <main id="stage">
+    <div id="empty">
+      <div class="big">Ninguém compartilhando tela</div>
+      <div class="small">Use o botão "Compartilhar tela" lá embaixo. A voz já está ligada.</div>
+    </div>
+    <div id="tiles"></div>
+  </main>
+  <footer id="bar">
+    <button id="btnMic" class="btn on">Microfone ligado</button>
+    <button id="btnShare" class="btn">Compartilhar tela</button>
+    <span class="spacer"></span>
+    <span id="net" class="net"></span>
+  </footer>
+</div>
+
+<div id="nameModal" class="modal hidden">
+  <div class="card">
+    <h2>Como você quer aparecer?</h2>
+    <p>Escreva seu nome. Só precisa fazer isso uma vez.</p>
+    <input id="nameInput" maxlength="24" placeholder="Seu nome">
+    <button id="nameOk" class="btn primary">Entrar na sala</button>
+  </div>
+</div>
+
+<div id="screenModal" class="modal hidden">
+  <div class="card wide">
+    <h2>Qual tela você quer compartilhar?</h2>
+    <div id="screenList"></div>
+    <button id="screenCancel" class="btn">Cancelar</button>
+  </div>
+</div>
+
+<div id="errModal" class="modal hidden">
+  <div class="card"><h2 id="errTitle"></h2><p id="errMsg"></p>
+    <button id="errOk" class="btn primary">Entendi</button></div>
+</div>
+<script src="renderer.js"></script>
+</body>
+</html>

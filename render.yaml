@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: sala-familia
+    runtime: node
+    plan: free
+    rootDir: server
+    buildCommand: npm install
+    startCommand: node server.js
+    healthCheckPath: /health
+    envVars:
+      - key: SALA_KEY
+        sync: false
