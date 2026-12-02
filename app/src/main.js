@@ -20,7 +20,7 @@ function loadConfig() {
   ];
   let cfg = {};
   for (const p of candidates) {
-    try { cfg = JSON.parse(fs.readFileSync(p, 'utf8')); break; } catch (e) { /* tenta o proximo */ }
+    try { cfg = JSON.parse(fs.readFileSync(p, 'utf8').replace(/^﻿/, '')); break; } catch (e) { /* tenta o proximo */ }
   }
   if (process.env.SALA_SERVER) cfg.serverUrl = process.env.SALA_SERVER;
   if (process.env.SALA_KEY) cfg.key = process.env.SALA_KEY;
@@ -44,7 +44,14 @@ function createWindow() {
       backgroundThrottling: false, // nao deixa o audio engasgar em segundo plano
     },
   });
+  if (!process.env.SALA_TEST_OUT) win.maximize(); // telas lado a lado precisam de espaco
   win.loadFile(path.join(__dirname, 'index.html'));
+  // So em teste: salva uma foto da janela para conferir o visual.
+  if (process.env.SALA_SHOT) {
+    setTimeout(() => {
+      win.webContents.capturePage().then((img) => fs.writeFileSync(process.env.SALA_SHOT, img.toPNG())).catch(() => {});
+    }, Number(process.env.SALA_SHOT_MS || 25000));
+  }
 }
 
 app.whenReady().then(() => {
@@ -60,6 +67,9 @@ app.whenReady().then(() => {
       out: process.env.SALA_TEST_OUT || '',
       name: process.env.SALA_NAME || '',
       autoshare: process.env.SALA_AUTOSHARE === '1',
+      sharekeep: process.env.SALA_AUTOSHARE === '2',
+      score: process.env.SALA_SCORE || '',
+      block: process.env.SALA_TEST_BLOCK || '', // simula pane: 'oferta' ou 'enderecos'
     },
   }));
 

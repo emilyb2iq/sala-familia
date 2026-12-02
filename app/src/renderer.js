@@ -34,8 +34,109 @@ function setStatus(text, isErr) {
   els.status.classList.toggle('err', !!isErr);
 }
 function wsSend(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
-function myState() { return { muted, sharing: !!screenStream }; }
-function sendState() { wsSend({ t: 'state', state: myState() }); renderPeople(); }
+function myState() { rollDay(); return { muted, sharing: !!screenStream, score: { ...score } }; }
+function sendState() { wsSend({ t: 'state', state: myState() }); renderPeople(); renderRank(); }
+
+// ---------- placar de WIN e LOSS (brincadeira da familia) ----------
+// Cada PC guarda o proprio placar (sobrevive a fechar o programa) e avisa os outros.
+// O placar do dia zera sozinho na virada do dia; o total continua somando.
+function today() {
+  const d = new Date();
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function loadJson(key, fallback) {
+  try { const v = JSON.parse(localStorage.getItem(key)); return v || fallback; } catch (e) { return fallback; }
+}
+let score = loadJson('placar', { day: today(), win: 0, loss: 0, tw: 0, tl: 0 });
+let undoStack = [];
+let rankMode = 'hoje';
+const others = loadJson('placarOutros', {}); // nome em minusculo -> { name, score }
+
+function saveScore() { localStorage.setItem('placar', JSON.stringify(score)); }
+function rollDay() {
+  if (score.day !== today()) { score = { ...score, day: today(), win: 0, loss: 0 }; undoStack = []; saveScore(); }
+}
+function addResult(kind) {
+  rollDay();
+  if (kind === 'win') { score.win++; score.tw++; } else { score.loss++; score.tl++; }
+  undoStack.push(kind);
+  saveScore();
+  sendState();
+  toast(kind === 'win' ? 'Você marcou WIN' : 'Você marcou LOSS', kind);
+}
+function undoResult() {
+  rollDay();
+  const kind = undoStack.pop();
+  if (!kind) { toast('Nada para desfazer hoje', ''); return; }
+  if (kind === 'win') { score.win = Math.max(0, score.win - 1); score.tw = Math.max(0, score.tw - 1); }
+  else { score.loss = Math.max(0, score.loss - 1); score.tl = Math.max(0, score.tl - 1); }
+  saveScore();
+  sendState();
+  toast('Desfeito', '');
+}
+function rememberPeer(p) {
+  if (!p || !p.name || !p.state || !p.state.score) return;
+  others[p.name.toLowerCase()] = { name: p.name, score: p.state.score };
+  try { localStorage.setItem('placarOutros', JSON.stringify(others)); } catch (e) { /* ignora */ }
+}
+function scoreFor(sc) {
+  if (!sc) return { w: 0, l: 0 };
+  if (rankMode === 'total') return { w: sc.tw || 0, l: sc.tl || 0 };
+  return sc.day === today() ? { w: sc.win || 0, l: sc.loss || 0 } : { w: 0, l: 0 };
+}
+function computeRank() {
+  const rows = new Map();
+  for (const [k, o] of Object.entries(others)) rows.set(k, { name: o.name, score: o.score, online: false });
+  for (const p of peers.values()) rows.set(p.name.toLowerCase(), { name: p.name, score: p.state && p.state.score, online: true });
+  rows.set(myName.toLowerCase(), { name: myName, score: { ...score }, online: true, me: true });
+  return [...rows.values()]
+    .map((r) => ({ ...r, ...scoreFor(r.score) }))
+    .sort((a, b) => (b.w - a.w) || (a.l - b.l) || a.name.localeCompare(b.name));
+}
+function renderRank() {
+  const body = $('rankBody');
+  if (!body) return;
+  body.innerHTML = '';
+  const medals = ['🥇', '🥈', '🥉'];
+  computeRank().forEach((r, i) => {
+    const tr = document.createElement('tr');
+    if (r.me) tr.className = 'me';
+    const pos = document.createElement('td'); pos.textContent = (r.w > 0 && i < 3) ? medals[i] : String(i + 1);
+    const nm = document.createElement('td'); nm.className = 'rn';
+    const dot = document.createElement('span'); dot.className = 'odot' + (r.online ? ' on' : '');
+    nm.append(dot, document.createTextNode(r.name));
+    const w = document.createElement('td'); w.className = 'rw'; w.textContent = String(r.w);
+    const l = document.createElement('td'); l.className = 'rl'; l.textContent = String(r.l);
+    const s = document.createElement('td'); const saldo = r.w - r.l; s.textContent = (saldo > 0 ? '+' : '') + saldo;
+    s.className = saldo > 0 ? 'rw' : (saldo < 0 ? 'rl' : '');
+    tr.append(pos, nm, w, l, s);
+    body.append(tr);
+  });
+  $('modeHoje').classList.toggle('sel', rankMode === 'hoje');
+  $('modeTotal').classList.toggle('sel', rankMode === 'total');
+}
+function toast(text, kind) {
+  const box = $('toasts');
+  const t = document.createElement('div');
+  t.className = 'toast ' + (kind || '');
+  t.textContent = text;
+  box.append(t);
+  if (cfg && cfg.test && cfg.test.out) (window.__toasts = window.__toasts || []).push(text);
+  setTimeout(() => t.classList.add('out'), 2600);
+  setTimeout(() => t.remove(), 3200);
+}
+// Avisa quando outra pessoa marca WIN ou LOSS.
+function announceChange(p, oldState, newState) {
+  const a = (oldState && oldState.score) || {};
+  const b = (newState && newState.score) || {};
+  if ((b.tw || 0) > (a.tw || 0)) toast(p.name + ' deu WIN! 🟢', 'win');
+  if ((b.tl || 0) > (a.tl || 0)) toast(p.name + ' deu LOSS 🔴', 'loss');
+}
+$('btnWin').onclick = () => addResult('win');
+$('btnLoss').onclick = () => addResult('loss');
+$('btnUndo').onclick = undoResult;
+$('modeHoje').onclick = () => { rankMode = 'hoje'; renderRank(); };
+$('modeTotal').onclick = () => { rankMode = 'total'; renderRank(); };
 
 // ---------- lista de pessoas ----------
 function renderPeople() {
@@ -50,6 +151,10 @@ function renderPeople() {
     li.append(av, nm);
     if (p.state && p.state.sharing) { const b = document.createElement('span'); b.className = 'badge'; b.textContent = 'tela'; li.append(b); }
     if (p.state && p.state.muted) { const b = document.createElement('span'); b.className = 'badge mute'; b.textContent = 'mudo'; li.append(b); }
+    const sc = p.state && p.state.score;
+    if (sc && sc.day === today() && (sc.win || sc.loss)) {
+      const b = document.createElement('span'); b.className = 'badge wl'; b.textContent = sc.win + 'W ' + sc.loss + 'L'; li.append(b);
+    }
     els.people.append(li);
   }
 }
@@ -81,22 +186,35 @@ function iceServers() {
   return list;
 }
 
-function createPeer(id, name, state) {
-  const peer = { id, name, state: state || {}, polite: myId > id, makingOffer: false, ignoreOffer: false };
+// Regra para as ofertas nao se cruzarem: quem chega na sala chama (initiator);
+// quem ja estava so atende. Quando as duas pontas ofereciam ao mesmo tempo, uma
+// desfazia a propria oferta e o Chromium parava de gerar enderecos: a dupla ficava muda.
+function createPeer(id, name, state, initiator) {
+  const peer = { id, name, state: state || {}, polite: myId > id, makingOffer: false, ignoreOffer: false,
+    ready: !!initiator, log: [], pending: [], resets: 0 };
   const pc = new RTCPeerConnection({ iceServers: iceServers() });
   peer.pc = pc;
+  if (peers.has(id)) window.__dup = (window.__dup || 0) + 1;
   peers.set(id, peer);
+  const t0 = performance.now();
+  peer.ev = (s) => { if (peer.log.length < 60) peer.log.push(Math.round(performance.now() - t0) + ':' + s); };
+  peer.ev((initiator ? 'chama' : 'atende') + ' mic=' + !!localAudio + ' tela=' + !!screenStream);
 
-  if (localAudio) for (const t of localAudio.getAudioTracks()) pc.addTrack(t, localAudio);
-  if (screenStream) addScreenTo(peer);
-
-  pc.onicecandidate = (e) => { if (e.candidate) wsSend({ t: 'sig', to: id, data: { candidate: e.candidate } }); };
+  pc.onicecandidate = (e) => {
+    if (!e.candidate) return;
+    if (testBlock('enderecos', peer)) return; // so em teste: simula enderecos perdidos
+    wsSend({ t: 'sig', to: id, data: { candidate: e.candidate } });
+  };
   pc.onnegotiationneeded = async () => {
+    if (!peer.ready) return; // quem atende espera a oferta de quem chegou
+    peer.ev('nn sig=' + pc.signalingState);
     try {
       peer.makingOffer = true;
       await pc.setLocalDescription();
+      peer.ev('tx-' + pc.localDescription.type + ' ws=' + (ws ? ws.readyState : 'x'));
+      if (testBlock('oferta', peer)) { peer.blockDone = true; peer.ev('TESTE: oferta perdida'); return; }
       wsSend({ t: 'sig', to: id, data: { description: pc.localDescription } });
-    } catch (e) { console.warn('oferta falhou', e); } finally { peer.makingOffer = false; }
+    } catch (e) { peer.ev('ERRO-oferta ' + e); console.warn('oferta falhou', e); } finally { peer.makingOffer = false; }
   };
   pc.ontrack = (e) => {
     if (e.track.kind === 'audio') {
@@ -112,19 +230,46 @@ function createPeer(id, name, state) {
       updateTile(peer);
     }
   };
-  pc.onconnectionstatechange = () => {
-    if (pc.connectionState === 'failed') { try { pc.restartIce(); } catch (e) { /* ignora */ } }
-    updateNet();
-  };
+  pc.onconnectionstatechange = () => { peer.ev('conexao=' + pc.connectionState); updateNet(); };
   pc.onsignalingstatechange = () => { if (pc.signalingState === 'stable') tuneSenders(pc); };
+  if (peer.ready) addLocalTracks(peer);
+  watchPeer(peer);
   renderPeople();
   return peer;
+}
+
+// Coloca microfone e tela na conexao. Sem microfone, pede so para receber audio,
+// senao a conexao nem comeca (quem so escuta tambem precisa entrar).
+function addLocalTracks(peer) {
+  const pc = peer.pc;
+  const sending = new Set(pc.getSenders().map((s) => s.track).filter(Boolean));
+  if (localAudio) {
+    for (const t of localAudio.getAudioTracks()) if (!sending.has(t)) pc.addTrack(t, localAudio);
+  } else if (!pc.getTransceivers().some((tr) => tr.receiver.track && tr.receiver.track.kind === 'audio')) {
+    pc.addTransceiver('audio', { direction: 'recvonly' });
+  }
+  if (screenStream) addScreenTo(peer);
+}
+
+// So no modo teste: derruba as mensagens da primeira tentativa de cada dupla.
+function testBlock(kind, peer) {
+  return !!(cfg && cfg.test && cfg.test.block === kind && peer.resets === 0 && !peer.blockDone);
+}
+
+// Recomeca a conexao com uma pessoa do zero (mantem a pessoa na lista).
+function resetPeer(peer, initiator) {
+  const { id, name, state, resets } = peer;
+  removePeer(id);
+  const fresh = createPeer(id, name, state, initiator);
+  fresh.resets = resets + 1;
+  fresh.ev('recomecou ' + fresh.resets);
 }
 
 function removePeer(id) {
   const peer = peers.get(id);
   if (!peer) return;
   try { peer.pc.close(); } catch (e) { /* ignora */ }
+  if (peer.watch) clearInterval(peer.watch);
   if (peer.meter) clearInterval(peer.meter);
   if (peer.audioEl) peer.audioEl.remove();
   removeTile(id);
@@ -135,23 +280,63 @@ function removePeer(id) {
 
 async function onSignal(from, data) {
   const peer = peers.get(from);
-  if (!peer) return;
+  if (!peer) { window.__nopeer = (window.__nopeer || 0) + 1; return; }
+  if (data.reset) { peer.ev('outro lado pediu recomeco'); resetPeer(peer, false); return; }
   const pc = peer.pc;
   try {
     if (data.description) {
       const d = data.description;
       const collision = d.type === 'offer' && (peer.makingOffer || pc.signalingState !== 'stable');
       peer.ignoreOffer = !peer.polite && collision;
+      peer.ev('rx-' + d.type + ' sig=' + pc.signalingState + ' col=' + collision + (peer.ignoreOffer ? ' IGNORADA' : ''));
       if (peer.ignoreOffer) return;
       await pc.setRemoteDescription(d);
+      await flushCandidates(peer);
       if (d.type === 'offer') {
+        // Primeira oferta recebida: agora sim coloca microfone e tela (entram na resposta).
+        if (!peer.ready) { peer.ready = true; addLocalTracks(peer); }
         await pc.setLocalDescription();
+        peer.ev('tx-' + pc.localDescription.type);
         wsSend({ t: 'sig', to: from, data: { description: pc.localDescription } });
       }
     } else if (data.candidate) {
-      try { await pc.addIceCandidate(data.candidate); } catch (e) { if (!peer.ignoreOffer) throw e; }
+      // Endereco que chegou antes da descricao remota: guarda e aplica depois.
+      // Descartar aqui deixava a dupla sem caminho quando duas pessoas entravam juntas.
+      if (!pc.remoteDescription) { peer.pending.push(data.candidate); return; }
+      try { await pc.addIceCandidate(data.candidate); } catch (e) { peer.ev('cand-erro'); }
     }
   } catch (e) { console.warn('sinal falhou', e); window.__err = (window.__err || '') + String(e) + ' | '; }
+}
+
+async function flushCandidates(peer) {
+  const list = peer.pending.splice(0);
+  for (const c of list) {
+    try { await peer.pc.addIceCandidate(c); } catch (e) { /* endereco de uma oferta descartada: sem uso */ }
+  }
+  if (list.length) peer.ev('aplicou ' + list.length + ' cand');
+}
+
+// Vigia de cada dupla.
+// 1) Quem atende e nao recebeu oferta em 12 s passa a chamar.
+// 2) Dupla sem conexao por 10 s (ou queda que nao voltou): so o lado "nao educado"
+//    recomeca do zero e avisa o outro, assim os dois nunca recomecam juntos.
+//    Espera mais a cada tentativa e para depois de 8 (ai provavelmente falta TURN).
+function watchPeer(peer) {
+  const born = performance.now();
+  let badSince = born;
+  peer.watch = setInterval(() => {
+    const now = performance.now();
+    if (peer.pc.connectionState === 'connected') { badSince = now; return; }
+    if (!peer.ready) {
+      if (now - born > 12000) { peer.ev('vigia: sem oferta, passa a chamar'); peer.ready = true; addLocalTracks(peer); }
+      return;
+    }
+    if (peer.polite || peer.resets >= 8) return;
+    if (now - badSince < 10000 + 5000 * peer.resets) return;
+    peer.ev('vigia: recomeca do zero');
+    wsSend({ t: 'sig', to: peer.id, data: { reset: 1 } });
+    resetPeer(peer, true);
+  }, 2000);
 }
 
 // Limita taxa de envio para nao sufocar a internet de casa.
@@ -170,6 +355,7 @@ async function tuneSenders(pc) {
 
 // ---------- tela ----------
 function addScreenTo(peer) {
+  if (!peer.ready) return; // entra quando a pessoa responder a primeira oferta
   const track = screenStream.getVideoTracks()[0];
   if (!track) return;
   if (!peer.screenSender || peer.screenSender.track !== track) {
@@ -200,7 +386,16 @@ function removeTile(id) {
   if (t) { t.remove(); window.__removed = (window.__removed || 0) + 1; }
   syncEmpty();
 }
-function syncEmpty() { els.empty.style.display = els.tiles.children.length ? 'none' : 'grid'; }
+// 1 tela ocupa tudo; 2 dividem ao meio; 3 em tercos; 4 ou mais viram quadradinhos.
+function syncEmpty() {
+  const n = els.tiles.children.length;
+  els.empty.style.display = n ? 'none' : 'grid';
+  if (!n) return;
+  const cols = n <= 3 ? n : Math.ceil(Math.sqrt(n));
+  const rows = Math.ceil(n / cols);
+  els.tiles.style.gridTemplateColumns = 'repeat(' + cols + ', minmax(0, 1fr))';
+  els.tiles.style.gridTemplateRows = 'repeat(' + rows + ', minmax(0, 1fr))';
+}
 
 async function startShare(sourceId) {
   try {
@@ -288,21 +483,30 @@ function connect() {
 
   // Mensagem minima a cada 4 min: o Render gratis so dorme apos 15 min sem trafego.
   const keep = setInterval(() => wsSend({ t: 'ka' }), 4 * 60 * 1000);
-  ws.onopen = () => { opened = true; clearTimeout(wake); wsSend({ t: 'hello', key: cfg.key, name: myName }); };
+  ws.onopen = () => { opened = true; clearTimeout(wake); wsSend({ t: 'hello', key: cfg.key, name: myName, state: myState() }); };
   ws.onmessage = (ev) => {
     let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
     if (m.t === 'welcome') {
       myId = m.id; reconnectDelay = 1000;
       setStatus('Na sala');
-      for (const p of m.peers) createPeer(p.id, p.name, p.state);
-      renderPeople();
+      for (const p of m.peers) rememberPeer(createPeer(p.id, p.name, p.state, true));
+      renderPeople(); renderRank();
     } else if (m.t === 'join') {
-      createPeer(m.id, m.name, m.state);
+      rememberPeer(createPeer(m.id, m.name, m.state, false));
+      toast(m.name + ' entrou na sala', '');
+      renderRank();
     } else if (m.t === 'leave') {
+      const p = peers.get(m.id);
+      if (p) toast(p.name + ' saiu da sala', '');
       removePeer(m.id);
+      renderRank();
     } else if (m.t === 'state') {
       const p = peers.get(m.id);
-      if (p) { p.state = m.state; renderPeople(); updateTile(p); }
+      if (p) {
+        announceChange(p, p.state, m.state);
+        p.state = m.state; rememberPeer(p);
+        renderPeople(); renderRank(); updateTile(p);
+      }
     } else if (m.t === 'sig') {
       onSignal(m.from, m.data);
     }
@@ -329,7 +533,7 @@ function updateNet() {
 async function collectStats() {
   const out = { name: myName, id: myId, peers: [] };
   for (const p of peers.values()) {
-    const rep = { name: p.name, state: p.pc.connectionState, sig: p.pc.signalingState, ice: p.pc.iceConnectionState, polite: p.polite, ignored: p.ignoreOffer, making: p.makingOffer, audioIn: {}, audioOut: {}, videoIn: {}, videoOut: {}, rttMs: null, jitterBufferMs: null };
+    const rep = { name: p.name, log: p.log, state: p.pc.connectionState, sig: p.pc.signalingState, ice: p.pc.iceConnectionState, polite: p.polite, ignored: p.ignoreOffer, making: p.makingOffer, audioIn: {}, audioOut: {}, videoIn: {}, videoOut: {}, rttMs: null, jitterBufferMs: null };
     const stats = await p.pc.getStats();
     stats.forEach((r) => {
       if (r.type === 'inbound-rtp') {
@@ -346,7 +550,7 @@ async function collectStats() {
     });
     out.peers.push(rep);
   }
-  out.tiles = [...document.querySelectorAll('.tile video')].map((v) => ({ w: v.videoWidth, h: v.videoHeight, t: Math.round(v.currentTime * 10) / 10, paused: v.paused })); out.created = window.__created || 0; out.removed = window.__removed || 0; out.sharing = !!screenStream; out.err = window.__err || '';
+  out.tiles = [...document.querySelectorAll('.tile video')].map((v) => ({ w: v.videoWidth, h: v.videoHeight, t: Math.round(v.currentTime * 10) / 10, paused: v.paused })); out.created = window.__created || 0; out.removed = window.__removed || 0; out.dup = window.__dup || 0; out.nopeer = window.__nopeer || 0; out.rank = computeRank().map((r) => r.name + ':' + r.w + 'W' + r.l + 'L'); out.grid = els.tiles.style.gridTemplateColumns; out.toasts = window.__toasts || []; out.sharing = !!screenStream; out.err = window.__err || '';
   out.ts = Date.now();
   return out;
 }
@@ -381,6 +585,15 @@ async function askName() {
 
   if (cfg.test && cfg.test.out) {
     setInterval(async () => { window.sala.report(await collectStats()); }, 2000);
+    if (cfg.test.sharekeep) {
+      setTimeout(async () => { const l = await window.sala.screens(); if (l.length) startShare(l[0].id); }, 6000);
+    }
+    if (cfg.test.score) {
+      // teste: w = WIN, l = LOSS, u = desfazer; um a cada 1,5 s a partir de 10 s
+      [...cfg.test.score].forEach((c, i) => setTimeout(() => {
+        if (c === 'w') addResult('win'); else if (c === 'l') addResult('loss'); else if (c === 'u') undoResult();
+      }, 10000 + i * 1500));
+    }
     if (cfg.test.autoshare) {
       setTimeout(async () => { const l = await window.sala.screens(); if (l.length) startShare(l[0].id); }, 6000);
       // teste: para e volta a compartilhar para provar que a tela reaparece

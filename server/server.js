@@ -41,6 +41,20 @@ function send(ws, obj) {
 function broadcast(obj, exceptId) {
   for (const [id, p] of peers) if (id !== exceptId) send(p.ws, obj);
 }
+// So aceita campos conhecidos e numeros pequenos: ninguem consegue mandar lixo para os outros.
+function cleanState(s) {
+  s = s && typeof s === 'object' ? s : {};
+  const sc = s.score && typeof s.score === 'object' ? s.score : {};
+  const n = (v) => Math.max(0, Math.min(100000, Math.floor(Number(v) || 0)));
+  return {
+    muted: !!s.muted,
+    sharing: !!s.sharing,
+    score: {
+      day: /^\d{4}-\d{2}-\d{2}$/.test(String(sc.day)) ? String(sc.day) : '',
+      win: n(sc.win), loss: n(sc.loss), tw: n(sc.tw), tl: n(sc.tl),
+    },
+  };
+}
 function snapshot() {
   return [...peers].map(([id, p]) => ({ id, name: p.name, state: p.state }));
 }
@@ -72,7 +86,7 @@ wss.on('connection', (ws) => {
         }
       }
       const id = crypto.randomBytes(6).toString('hex');
-      me = { id, ws, name, state: { muted: false, sharing: false } };
+      me = { id, ws, name, state: cleanState(msg.state) };
       clearTimeout(timer);
       send(ws, { t: 'welcome', id, peers: snapshot() });
       peers.set(id, me);
@@ -83,11 +97,9 @@ wss.on('connection', (ws) => {
     if (msg.t === 'sig') {
       const dest = peers.get(msg.to);
       if (dest) send(dest.ws, { t: 'sig', from: me.id, data: msg.data });
+      else if (process.env.SALA_DEBUG) console.log('sinal sem destino', me.name, '->', msg.to);
     } else if (msg.t === 'state') {
-      me.state = {
-        muted: !!(msg.state && msg.state.muted),
-        sharing: !!(msg.state && msg.state.sharing),
-      };
+      me.state = cleanState(msg.state);
       broadcast({ t: 'state', id: me.id, state: me.state }, me.id);
     }
   });

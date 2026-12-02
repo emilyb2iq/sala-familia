@@ -1,7 +1,7 @@
 {
   "name": "sala-familia",
   "productName": "Sala da Familia",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Sala de voz e tela da familia",
   "main": "src/main.js",
   "private": true,

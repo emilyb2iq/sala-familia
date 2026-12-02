@@ -2,19 +2,33 @@
 
 Sala de voz e tela só da família. Abre o programa e já está na sala. Sem link, sem reunião, sem autorização.
 
+## Recursos
+
+- Entra direto na sala. O nome é pedido só na primeira vez (cada pessoa usa um nome diferente).
+- Lista de quem está na sala, com aviso de quem está falando, quem está mudo e quem compartilha tela.
+- Voz sempre ligada, com botão para desligar o microfone.
+- Compartilhar a tela inteira, escolhendo o monitor. As telas se dividem sozinhas: 1 ocupa tudo, 2 dividem ao meio, 3 em terços, 4 ou mais viram quadradinhos. Botão "Tela cheia" (ou dois cliques) em cada uma. A própria tela não aparece para quem compartilha.
+- Placar de WIN e LOSS (brincadeira): botões "+ WIN", "+ LOSS" e "Desfazer". Ranking com medalhas, saldo e quem está online, em "Hoje" (zera sozinho na virada do dia) ou "Total". Cada PC guarda o próprio placar, então ele continua depois de fechar o programa. Quando alguém marca, aparece um aviso para todos.
+- Avisos de quem entrou e saiu.
+- Abre maximizado.
+
 ## Como funciona
 
 - Programa de Windows (Electron). Voz e tela usam WebRTC, direto entre os computadores.
-- Servidor mínimo (`server/`) só apresenta as pessoas umas às outras. Não passa voz nem tela por ele.
+- Servidor mínimo (`server/`) só apresenta as pessoas umas às outras e repassa placar e estado. Não passa voz nem tela por ele e não guarda nada em disco.
 - Chave da família: fica dentro do instalador e no servidor (variável `SALA_KEY`). Quem não tem a chave não entra.
-- Voz: Opus, cancelamento de eco e de ruído ligados. Tela: um monitor inteiro, escolhido na hora, 1080p, 12 quadros por segundo.
+- Voz: Opus, cancelamento de eco e de ruído ligados. Tela: um monitor inteiro, 1080p, 12 quadros por segundo.
+- Quem chega na sala chama quem já estava (as ofertas nunca se cruzam). Um vigia refaz do zero a conexão de uma dupla que ficar travada.
 - Para 4 pessoas cada computador fala com os outros 3. Funciona bem até umas 6 pessoas.
 
-## Testado (duas e três cópias no mesmo PC, servidor local)
+## Testado (cópias no mesmo PC)
 
-- Voz nos dois sentidos, com perda zero, atraso de rede 0 a 3 ms e buffer de 30 ms.
-- Tela de 1920x810 chegando em todos, inclusive para quem entra depois, e voltando ao parar e compartilhar de novo.
-- Instalador e programa empacotado abrem, leem a configuração e conectam.
+- 4 pessoas entrando ao mesmo tempo, 6 rodadas seguidas: 72 de 72 duplas conectadas (antes da correção eram 22 falhas).
+- Placar: marcações, desfazer e ranking iguais nos 4 PCs; avisos chegando para todos.
+- Telas: 3 compartilhando, quem assiste vê 3 colunas; quem compartilha vê as outras 2 lado a lado.
+- Parar e voltar a compartilhar, alguém entrando no meio, servidor caindo e voltando: tudo se recupera sozinho.
+- Panes simuladas (oferta perdida): o vigia recomeça a dupla e ela conecta.
+- Voz nos dois sentidos com perda zero e buffer de 20 a 30 ms. Programa empacotado conectado no servidor real do Render.
 
 ## Não testado
 
@@ -22,35 +36,35 @@ Sala de voz e tela só da família. Abre o programa e já está na sala. Sem lin
 - Escolha entre dois monitores reais (aqui só havia um).
 - Aviso do Windows 11 para o microfone em outro PC.
 
-## Publicar o servidor no Render (grátis)
+## Servidor no Render (grátis)
 
-1. Crie um repositório privado novo no GitHub só para esta pasta (`sala-familia`).
-2. No Render: New > Blueprint, escolha o repositório. Ele lê o `render.yaml`.
-3. Quando pedir `SALA_KEY`, cole a chave da família (use a do arquivo `.chave-local.txt` ou gere outra com 32 letras e números).
-4. Aguarde ficar Live. O endereço será parecido com `https://sala-familia.onrender.com`. Abra `/health`: deve responder `ok`.
-5. Gere o instalador (ele troca `https` por `wss`):
+- Serviço `sala-familia`, endereço `https://sala-familia.onrender.com`, plano Free, publicado a partir do repositório `emilyb2iq/sala-familia` (público, sem chave).
+- A chave fica só na variável `SALA_KEY` do Render e no instalador.
+- Cada push na branch `main` publica de novo sozinho.
+
+Para gerar o instalador (ele já usa o endereço e a chave):
 
 ```powershell
 cd C:\Users\fabio\Documents\sala-familia
-.\gerar-instalador.ps1 -Url wss://sala-familia.onrender.com -Chave SUA_CHAVE
+.\gerar-instalador.ps1 -Url wss://sala-familia.onrender.com -Chave (Get-Content .chave-local.txt -Raw).Trim()
 ```
 
-Custo: zero. Limites oficiais do Render grátis (lidos em 02/12/2026): 750 horas por mês (o uso de 9h às 12h em dias úteis dá cerca de 66 horas), 512 MB de memória, dorme após 15 minutos sem tráfego e leva cerca de 1 minuto para acordar. A banda tem franquia mensal, mas a sinalização usa poucos KB por entrada. O programa manda uma mensagem mínima a cada 4 minutos para o servidor não dormir no meio da conversa. Plano B se a espera de 1 minuto incomodar: Cloudflare Workers com Durable Objects (grátis, 100 mil requisições por dia, sem espera de 1 minuto), mas exige reescrever o servidor.
-
-No plano grátis o Render dorme após 15 minutos parado. A primeira pessoa do dia espera até 1 minuto (o programa avisa "Acordando a sala"). Depois entra na hora.
+Custo: zero. Limites oficiais do Render grátis (lidos em 02/12/2026): 750 horas por mês (o uso de 9h às 12h em dias úteis dá cerca de 66 horas), 512 MB de memória, dorme após 15 minutos sem tráfego e leva cerca de 1 minuto para acordar. O programa manda uma mensagem mínima a cada 4 minutos para o servidor não dormir no meio da conversa. A primeira pessoa do dia espera até 1 minuto (o programa avisa "Acordando a sala"). Plano B se a espera incomodar: Cloudflare Workers com Durable Objects (grátis, sem espera), mas exige reescrever o servidor.
 
 ## Instalar nos outros 3 computadores
 
-1. Copie `dist\Sala da Familia Setup 1.0.0.exe` para o computador (pendrive ou WhatsApp). Este arquivo contém a chave: não publique em lugar aberto.
-2. Dê dois cliques. Instala sozinho, cria o ícone na área de trabalho e abre.
+1. Copie `dist\Sala da Familia Setup 1.1.0.exe` para o computador (pendrive ou WhatsApp). Este arquivo contém a chave: passe só para a família.
+2. Dê dois cliques. Instala sozinho, cria o ícone "Sala da Familia" na área de trabalho e abre.
 3. Se o Windows mostrar "O Windows protegeu seu computador" (o instalador não é assinado): clique em "Mais informações" e depois em "Executar assim mesmo".
-4. Na primeira vez, digite o nome e clique em "Entrar na sala".
+4. Na primeira vez, digite o nome e clique em "Entrar na sala". Cada pessoa com um nome diferente.
 5. Se o microfone não funcionar: Configurações do Windows > Privacidade e segurança > Microfone > ligue "Permitir que aplicativos da área de trabalho acessem o microfone".
 6. Dica: use fone de ouvido para não dar eco quando duas pessoas estiverem na mesma casa.
+
+Para atualizar quem já tem a versão antiga: é só rodar o instalador novo por cima. Nome e placar continuam.
 
 ## Rodar local para testes
 
 ```powershell
 cd server; $env:SALA_KEY="uma-chave-com-16-letras-ou-mais"; node server.js
-cd ..\app; npm start
+cd ..\app; $env:SALA_SERVER="ws://localhost:8080"; $env:SALA_KEY="uma-chave-com-16-letras-ou-mais"; npm start
 ```

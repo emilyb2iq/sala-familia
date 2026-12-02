@@ -13,6 +13,14 @@
     <div class="sec">Na sala <span id="count">0</span></div>
     <ul id="people"></ul>
     <div id="status" class="status">Conectando...</div>
+
+    <div class="sec rank-head">Placar
+      <span class="seg"><button id="modeHoje" class="sel">Hoje</button><button id="modeTotal">Total</button></span>
+    </div>
+    <table id="rank">
+      <thead><tr><th></th><th>Nome</th><th>W</th><th>L</th><th>Saldo</th></tr></thead>
+      <tbody id="rankBody"></tbody>
+    </table>
   </aside>
   <main id="stage">
     <div id="empty">
@@ -25,9 +33,14 @@
     <button id="btnMic" class="btn on">Microfone ligado</button>
     <button id="btnShare" class="btn">Compartilhar tela</button>
     <span class="spacer"></span>
+    <button id="btnWin" class="btn win" title="Marcar uma operação vencedora">+ WIN</button>
+    <button id="btnLoss" class="btn loss" title="Marcar uma operação perdedora">+ LOSS</button>
+    <button id="btnUndo" class="btn ghost" title="Desfaz a última marcação de hoje">Desfazer</button>
+    <span class="spacer"></span>
     <span id="net" class="net"></span>
   </footer>
 </div>
+<div id="toasts"></div>
 
 <div id="nameModal" class="modal hidden">
   <div class="card">

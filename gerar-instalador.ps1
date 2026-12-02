@@ -6,9 +6,11 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $app = Join-Path $PSScriptRoot 'app'
-@{ serverUrl = $Url; key = $Chave } | ConvertTo-Json | Set-Content -Path (Join-Path $app 'config.json') -Encoding utf8
+$json = @{ serverUrl = $Url; key = $Chave } | ConvertTo-Json
+[System.IO.File]::WriteAllText((Join-Path $app 'config.json'), $json, (New-Object System.Text.UTF8Encoding($false)))
 Set-Location $app
 if (-not (Test-Path node_modules)) { npm install }
 npm run dist
 Write-Host ''
-Write-Host 'Pronto. Instalador em:' (Join-Path $PSScriptRoot 'dist\Sala da Familia Setup 1.0.0.exe')
+$versao = (Get-Content (Join-Path $app 'package.json') -Raw | ConvertFrom-Json).version
+Write-Host 'Pronto. Instalador em:' (Join-Path $PSScriptRoot "dist\Sala da Familia Setup $versao.exe")
