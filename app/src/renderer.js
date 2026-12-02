@@ -286,6 +286,8 @@ function connect() {
   let opened = false;
   const wake = setTimeout(() => { if (!opened) setStatus('Acordando a sala, pode levar até 1 minuto...'); }, 4000);
 
+  // Mensagem minima a cada 4 min: o Render gratis so dorme apos 15 min sem trafego.
+  const keep = setInterval(() => wsSend({ t: 'ka' }), 4 * 60 * 1000);
   ws.onopen = () => { opened = true; clearTimeout(wake); wsSend({ t: 'hello', key: cfg.key, name: myName }); };
   ws.onmessage = (ev) => {
     let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
@@ -306,7 +308,7 @@ function connect() {
     }
   };
   ws.onclose = (ev) => {
-    clearTimeout(wake);
+    clearTimeout(wake); clearInterval(keep);
     for (const id of [...peers.keys()]) removePeer(id);
     if (ev.code === 4001) { setStatus('Chave da família inválida. Reinstale a Sala.', true); return; }
     if (ev.code === 4003) { setStatus('Você entrou em outro lugar com o mesmo nome.', true); return; }

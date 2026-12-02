@@ -35,6 +35,8 @@ cd C:\Users\fabio\Documents\sala-familia
 .\gerar-instalador.ps1 -Url wss://sala-familia.onrender.com -Chave SUA_CHAVE
 ```
 
+Custo: zero. Limites oficiais do Render grátis (lidos em 02/12/2026): 750 horas por mês (o uso de 9h às 12h em dias úteis dá cerca de 66 horas), 512 MB de memória, dorme após 15 minutos sem tráfego e leva cerca de 1 minuto para acordar. A banda tem franquia mensal, mas a sinalização usa poucos KB por entrada. O programa manda uma mensagem mínima a cada 4 minutos para o servidor não dormir no meio da conversa. Plano B se a espera de 1 minuto incomodar: Cloudflare Workers com Durable Objects (grátis, 100 mil requisições por dia, sem espera de 1 minuto), mas exige reescrever o servidor.
+
 No plano grátis o Render dorme após 15 minutos parado. A primeira pessoa do dia espera até 1 minuto (o programa avisa "Acordando a sala"). Depois entra na hora.
 
 ## Instalar nos outros 3 computadores
