@@ -88,6 +88,8 @@ wss.on('connection', (ws) => {
       if (prev) {
         peers.delete(id);
         try { prev.ws.close(4004, 'reconectado'); } catch {}
+        // Pelo proxy do Render o fechamento pode nao chegar: derruba de vez.
+        setTimeout(() => { try { prev.ws.terminate(); } catch {} }, 2000);
       }
       // Mesmo nome com outro codigo: outra copia aberta em outro lugar. Fica a nova.
       for (const [oid, op] of peers) {
@@ -110,7 +112,14 @@ wss.on('connection', (ws) => {
       if (dest) send(dest.ws, { t: 'sig', from: me.id, data: msg.data });
       else if (process.env.SALA_DEBUG) console.log('sinal sem destino', me.name, '->', msg.to);
     } else if (msg.t === 'bye') {
-      me.bye = true; // fechou o programa: saida de verdade
+      // Fechou o programa: saida de verdade. Avisa na hora, porque o proxy do
+      // Render pode levar segundos para entregar o fechamento da conexao.
+      me.bye = true;
+      if (peers.get(me.id) === me) {
+        peers.delete(me.id);
+        broadcast({ t: 'leave', id: me.id, bye: true });
+      }
+      try { ws.close(1000, 'tchau'); } catch {}
     } else if (msg.t === 'state') {
       me.state = cleanState(msg.state);
       broadcast({ t: 'state', id: me.id, state: me.state }, me.id);

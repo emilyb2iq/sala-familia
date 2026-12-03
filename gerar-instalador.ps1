@@ -9,8 +9,10 @@ $app = Join-Path $PSScriptRoot 'app'
 $json = @{ serverUrl = $Url; key = $Chave } | ConvertTo-Json
 [System.IO.File]::WriteAllText((Join-Path $app 'config.json'), $json, (New-Object System.Text.UTF8Encoding($false)))
 Set-Location $app
-if (-not (Test-Path node_modules)) { npm install }
-npm run dist
+# cmd /c: avisos do npm na saida de erro nao devem parar o script
+if (-not (Test-Path node_modules)) { cmd /c "npm install 2>&1" }
+cmd /c "npm run dist 2>&1"
+if ($LASTEXITCODE -ne 0) { throw 'Falha ao gerar o instalador' }
 Write-Host ''
 $versao = (Get-Content (Join-Path $app 'package.json') -Raw | ConvertFrom-Json).version
 Write-Host 'Pronto. Instalador em:' (Join-Path $PSScriptRoot "dist\Sala da Familia Setup $versao.exe")
