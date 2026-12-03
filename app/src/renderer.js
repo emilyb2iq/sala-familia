@@ -12,7 +12,6 @@ let cfg = null;
 let myName = '';
 let myId = null;
 let ws = null;
-let reconnectDelay = 1000;
 let localAudio = null;       // MediaStream do microfone
 let screenStream = null;     // MediaStream da tela (quando compartilhando)
 let muted = false;
@@ -33,7 +32,6 @@ function setStatus(text, isErr) {
   els.status.textContent = text;
   els.status.classList.toggle('err', !!isErr);
 }
-function wsSend(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
 function myState() { rollDay(); return { muted, sharing: !!screenStream, score: { ...score } }; }
 function sendState() { wsSend({ t: 'state', state: myState() }); renderPeople(); renderRank(); }
 
@@ -258,10 +256,11 @@ function testBlock(kind, peer) {
 
 // Recomeca a conexao com uma pessoa do zero (mantem a pessoa na lista).
 function resetPeer(peer, initiator) {
-  const { id, name, state, resets } = peer;
+  const { id, name, state, resets, staleSince } = peer;
   removePeer(id);
   const fresh = createPeer(id, name, state, initiator);
   fresh.resets = resets + 1;
+  fresh.staleSince = staleSince || 0;
   fresh.ev('recomecou ' + fresh.resets);
 }
 
@@ -270,6 +269,7 @@ function removePeer(id) {
   if (!peer) return;
   try { peer.pc.close(); } catch (e) { /* ignora */ }
   if (peer.watch) clearInterval(peer.watch);
+  for (let i = sigQueue.length - 1; i >= 0; i--) if (sigQueue[i].to === id) sigQueue.splice(i, 1);
   if (peer.meter) clearInterval(peer.meter);
   if (peer.audioEl) peer.audioEl.remove();
   removeTile(id);
@@ -326,7 +326,28 @@ function watchPeer(peer) {
   let badSince = born;
   peer.watch = setInterval(() => {
     const now = performance.now();
-    if (peer.pc.connectionState === 'connected') { badSince = now; return; }
+    const pc = peer.pc;
+    // Saiu do servidor e a voz direta tambem parou: saiu da sala.
+    if (peer.staleSince) {
+      if (pc.connectionState !== 'connected' && now - peer.staleSince > 6000) {
+        toast(peer.name + ' saiu da sala', ''); removePeer(peer.id); renderRank(); return;
+      }
+      return; // fora do servidor: nunca recomeca (sem servidor a outra ponta nao recebe nada)
+    }
+    if (!wsReady) return; // sem servidor nao da para renegociar; espera voltar
+    // Renegociacao (ex.: tela) perdida numa queda do servidor: recomeca.
+    if (pc.signalingState !== 'stable') {
+      if (!peer.sigBadSince) peer.sigBadSince = now;
+      // O lado "nao educado" destrava aos 15 s; o outro so aos 25 s (se o primeiro nao destravou).
+      if (now - peer.sigBadSince > (peer.polite ? 25000 : 15000)) {
+        peer.ev('vigia: negociacao travada, recomeca');
+        wsSend({ t: 'sig', to: peer.id, data: { reset: 1 } });
+        resetPeer(peer, true);
+      }
+      return;
+    }
+    peer.sigBadSince = 0;
+    if (pc.connectionState === 'connected') { badSince = now; return; }
     if (!peer.ready) {
       if (now - born > 12000) { peer.ev('vigia: sem oferta, passa a chamar'); peer.ready = true; addLocalTracks(peer); }
       return;
@@ -475,31 +496,84 @@ async function initMic() {
 }
 
 // ---------- servidor de sinalizacao ----------
+// ---------- servidor de sinalizacao ----------
+// O servidor so apresenta as pessoas. Voz e tela vao direto entre os PCs, entao
+// se o servidor cair (ou o Render dormir) a chamada CONTINUA; so reconecta por tras.
+// Cada copia do programa tem um codigo fixo (myCid) para o servidor reconhecer a
+// mesma pessoa voltando e ninguem precisar refazer a chamada.
+const myCid = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
+const RECONNECT_STEPS = [300, 1000, 2000, 3000, 5000]; // reconexao rapida, sem esperar muito
+let reconnectTry = 0;
+let wsReady = false;
+const sigQueue = []; // sinais que nao puderam sair enquanto o servidor estava fora
+
+function httpBase() { return String(cfg.serverUrl).replace(/^ws/, 'http').replace(/\/+$/, ''); }
+// Sinal HTTP leve: o Render gratis conta isso como atividade e nao dorme.
+// Tambem acorda o servidor na hora quando a conexao cai.
+function wakePing() {
+  return fetch(httpBase() + '/health', { cache: 'no-store' }).then((r) => r.ok).catch(() => false);
+}
+
+// Sinal para alguem que ainda nao esta no servidor (o servidor caiu, ou a pessoa
+// ainda esta voltando) fica guardado e sai quando essa pessoa voltar.
+function wsSend(obj) {
+  const target = obj.t === 'sig' ? peers.get(obj.to) : null;
+  const ready = ws && ws.readyState === 1 && wsReady;
+  if (ready && !(target && target.staleSince)) { ws.send(JSON.stringify(obj)); return; }
+  if (obj.t === 'sig' && sigQueue.length < 400) sigQueue.push(obj);
+}
+function flushFor(id) {
+  for (let i = 0; i < sigQueue.length;) {
+    if (sigQueue[i].to === id) { const [msg] = sigQueue.splice(i, 1); ws.send(JSON.stringify(msg)); } else i++;
+  }
+}
+
 function connect() {
-  setStatus('Conectando à sala...');
-  ws = new WebSocket(cfg.serverUrl);
+  const sock = new WebSocket(cfg.serverUrl);
+  ws = sock;
+  wsReady = false;
   let opened = false;
   const wake = setTimeout(() => { if (!opened) setStatus('Acordando a sala, pode levar até 1 minuto...'); }, 4000);
+  const keep = setInterval(() => { if (sock.readyState === 1) sock.send(JSON.stringify({ t: 'ka' })); }, 4 * 60 * 1000);
 
-  // Mensagem minima a cada 4 min: o Render gratis so dorme apos 15 min sem trafego.
-  const keep = setInterval(() => wsSend({ t: 'ka' }), 4 * 60 * 1000);
-  ws.onopen = () => { opened = true; clearTimeout(wake); wsSend({ t: 'hello', key: cfg.key, name: myName, state: myState() }); };
-  ws.onmessage = (ev) => {
+  sock.onopen = () => {
+    opened = true; clearTimeout(wake);
+    sock.send(JSON.stringify({ t: 'hello', key: cfg.key, name: myName, cid: myCid, state: myState() }));
+  };
+  sock.onmessage = (ev) => {
+    if (sock !== ws) return;
     let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
     if (m.t === 'welcome') {
-      myId = m.id; reconnectDelay = 1000;
+      myId = m.id; reconnectTry = 0; wsReady = true;
       setStatus('Na sala');
-      for (const p of m.peers) rememberPeer(createPeer(p.id, p.name, p.state, true));
+      const listed = new Set(m.peers.map((p) => p.id));
+      for (const p of m.peers) {
+        const old = peers.get(p.id);
+        if (old) { old.name = p.name; old.state = p.state; old.staleSince = 0; rememberPeer(old); updateTile(old); }
+        else rememberPeer(createPeer(p.id, p.name, p.state, true));
+      }
+      // Quem estava na chamada mas ainda nao voltou ao servidor: espera um pouco.
+      for (const p of peers.values()) if (!listed.has(p.id) && !p.staleSince) p.staleSince = performance.now();
+      for (const id of listed) flushFor(id);
       renderPeople(); renderRank();
     } else if (m.t === 'join') {
-      rememberPeer(createPeer(m.id, m.name, m.state, false));
-      toast(m.name + ' entrou na sala', '');
+      const old = peers.get(m.id);
+      if (old) { // mesma pessoa voltando ao servidor: a chamada continua como esta
+        old.name = m.name; old.state = m.state; old.staleSince = 0;
+        flushFor(m.id);
+        rememberPeer(old); renderPeople(); updateTile(old);
+      } else {
+        rememberPeer(createPeer(m.id, m.name, m.state, false));
+        toast(m.name + ' entrou na sala', '');
+      }
       renderRank();
     } else if (m.t === 'leave') {
       const p = peers.get(m.id);
-      if (p) toast(p.name + ' saiu da sala', '');
-      removePeer(m.id);
-      renderRank();
+      if (!p) return;
+      // Saiu de verdade (fechou o programa): tira na hora. Caiu do servidor: espera,
+      // porque a voz pode continuar direto entre os PCs.
+      if (m.bye) { toast(p.name + ' saiu da sala', ''); removePeer(m.id); renderRank(); }
+      else if (!p.staleSince) p.staleSince = performance.now();
     } else if (m.t === 'state') {
       const p = peers.get(m.id);
       if (p) {
@@ -511,17 +585,26 @@ function connect() {
       onSignal(m.from, m.data);
     }
   };
-  ws.onclose = (ev) => {
+  sock.onclose = (ev) => {
     clearTimeout(wake); clearInterval(keep);
-    for (const id of [...peers.keys()]) removePeer(id);
+    if (sock !== ws) return; // conexao antiga, ja substituida
+    wsReady = false;
     if (ev.code === 4001) { setStatus('Chave da família inválida. Reinstale a Sala.', true); return; }
     if (ev.code === 4003) { setStatus('Você entrou em outro lugar com o mesmo nome.', true); return; }
-    setStatus('Reconectando...', true);
-    setTimeout(connect, reconnectDelay);
-    reconnectDelay = Math.min(reconnectDelay * 2, 8000);
+    const inCall = [...peers.values()].some((p) => p.pc.connectionState === 'connected');
+    setStatus(inCall ? 'Servidor fora: a voz continua, reconectando...' : 'Reconectando...', true);
+    wakePing(); // acorda o Render em paralelo
+    const delay = RECONNECT_STEPS[Math.min(reconnectTry, RECONNECT_STEPS.length - 1)];
+    reconnectTry++;
+    setTimeout(connect, delay);
   };
-  ws.onerror = () => {};
+  sock.onerror = () => {};
 }
+
+// Ao fechar o programa, avisa que saiu de verdade (os outros tiram da lista na hora).
+window.addEventListener('beforeunload', () => {
+  try { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ t: 'bye' })); } catch (e) { /* ignora */ }
+});
 
 function updateNet() {
   const total = peers.size;
@@ -533,7 +616,7 @@ function updateNet() {
 async function collectStats() {
   const out = { name: myName, id: myId, peers: [] };
   for (const p of peers.values()) {
-    const rep = { name: p.name, log: p.log, state: p.pc.connectionState, sig: p.pc.signalingState, ice: p.pc.iceConnectionState, polite: p.polite, ignored: p.ignoreOffer, making: p.makingOffer, audioIn: {}, audioOut: {}, videoIn: {}, videoOut: {}, rttMs: null, jitterBufferMs: null };
+    const rep = { name: p.name, stale: !!p.staleSince, log: p.log, state: p.pc.connectionState, sig: p.pc.signalingState, ice: p.pc.iceConnectionState, polite: p.polite, ignored: p.ignoreOffer, making: p.makingOffer, audioIn: {}, audioOut: {}, videoIn: {}, videoOut: {}, rttMs: null, jitterBufferMs: null };
     const stats = await p.pc.getStats();
     stats.forEach((r) => {
       if (r.type === 'inbound-rtp') {
@@ -550,7 +633,7 @@ async function collectStats() {
     });
     out.peers.push(rep);
   }
-  out.tiles = [...document.querySelectorAll('.tile video')].map((v) => ({ w: v.videoWidth, h: v.videoHeight, t: Math.round(v.currentTime * 10) / 10, paused: v.paused })); out.created = window.__created || 0; out.removed = window.__removed || 0; out.dup = window.__dup || 0; out.nopeer = window.__nopeer || 0; out.rank = computeRank().map((r) => r.name + ':' + r.w + 'W' + r.l + 'L'); out.grid = els.tiles.style.gridTemplateColumns; out.toasts = window.__toasts || []; out.sharing = !!screenStream; out.err = window.__err || '';
+  out.tiles = [...document.querySelectorAll('.tile video')].map((v) => ({ w: v.videoWidth, h: v.videoHeight, t: Math.round(v.currentTime * 10) / 10, paused: v.paused })); out.created = window.__created || 0; out.removed = window.__removed || 0; out.status = els.status.textContent; out.wsReady = wsReady; out.dup = window.__dup || 0; out.nopeer = window.__nopeer || 0; out.rank = computeRank().map((r) => r.name + ':' + r.w + 'W' + r.l + 'L'); out.grid = els.tiles.style.gridTemplateColumns; out.toasts = window.__toasts || []; out.sharing = !!screenStream; out.err = window.__err || '';
   out.ts = Date.now();
   return out;
 }
@@ -577,14 +660,21 @@ async function askName() {
   if (!cfg.serverUrl || !cfg.key) { setStatus('Sala sem configuração (config.json).', true); return; }
   myName = (cfg.test && cfg.test.name) || localStorage.getItem('nome') || '';
   if (!myName) { myName = await askName(); localStorage.setItem('nome', myName); }
-  myId = 'eu';
+  myId = myCid;
   renderPeople();
   await initMic();
   connect();
   syncEmpty();
+  // Sinal HTTP a cada 5 min enquanto o programa estiver aberto: o Render nao dorme
+  // no meio da conversa (750 h gratis por mes cobrem ate 31 dias ligado).
+  wakePing();
+  setInterval(wakePing, 5 * 60 * 1000);
 
   if (cfg.test && cfg.test.out) {
     setInterval(async () => { window.sala.report(await collectStats()); }, 2000);
+    if (cfg.test.shareAt) {
+      setTimeout(async () => { const l = await window.sala.screens(); if (l.length) startShare(l[0].id); }, cfg.test.shareAt);
+    }
     if (cfg.test.sharekeep) {
       setTimeout(async () => { const l = await window.sala.screens(); if (l.length) startShare(l[0].id); }, 6000);
     }

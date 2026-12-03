@@ -69,6 +69,7 @@ app.whenReady().then(() => {
       autoshare: process.env.SALA_AUTOSHARE === '1',
       sharekeep: process.env.SALA_AUTOSHARE === '2',
       score: process.env.SALA_SCORE || '',
+      shareAt: Number(process.env.SALA_SHARE_AT || 0),
       block: process.env.SALA_TEST_BLOCK || '', // simula pane: 'oferta' ou 'enderecos'
     },
   }));

@@ -10,6 +10,8 @@ Sala de voz e tela só da família. Abre o programa e já está na sala. Sem lin
 - Compartilhar a tela inteira, escolhendo o monitor. As telas se dividem sozinhas: 1 ocupa tudo, 2 dividem ao meio, 3 em terços, 4 ou mais viram quadradinhos. Botão "Tela cheia" (ou dois cliques) em cada uma. A própria tela não aparece para quem compartilha.
 - Placar de WIN e LOSS (brincadeira): botões "+ WIN", "+ LOSS" e "Desfazer". Ranking com medalhas, saldo e quem está online, em "Hoje" (zera sozinho na virada do dia) ou "Total". Cada PC guarda o próprio placar, então ele continua depois de fechar o programa. Quando alguém marca, aparece um aviso para todos.
 - Avisos de quem entrou e saiu.
+- Se o servidor cair ou o Render dormir, a voz e as telas continuam (vão direto entre os PCs). O programa reconecta por trás em menos de 5 segundos depois que o servidor volta, e já acorda o Render na hora.
+- Sinal HTTP a cada 5 minutos enquanto o programa está aberto, para o Render não dormir no meio da conversa.
 - Abre maximizado.
 
 ## Como funciona
@@ -28,6 +30,8 @@ Sala de voz e tela só da família. Abre o programa e já está na sala. Sem lin
 - Telas: 3 compartilhando, quem assiste vê 3 colunas; quem compartilha vê as outras 2 lado a lado.
 - Parar e voltar a compartilhar, alguém entrando no meio, servidor caindo e voltando: tudo se recupera sozinho.
 - Panes simuladas (oferta perdida): o vigia recomeça a dupla e ela conecta.
+- Servidor derrubado por 18 s no meio da chamada (3 rodadas): voz continuou, tela compartilhada durante a queda chegou a todos quando ele voltou, ninguém precisou refazer a chamada. Quem fecha o programa sai da lista em menos de 5 s.
+- Versão nova junto com a 1.1.0: conversam normalmente; numa queda, a 1.1.0 ainda derruba a chamada dela (precisa atualizar), mas volta sozinha.
 - Voz nos dois sentidos com perda zero e buffer de 20 a 30 ms. Programa empacotado conectado no servidor real do Render.
 
 ## Não testado
@@ -49,11 +53,11 @@ cd C:\Users\fabio\Documents\sala-familia
 .\gerar-instalador.ps1 -Url wss://sala-familia.onrender.com -Chave (Get-Content .chave-local.txt -Raw).Trim()
 ```
 
-Custo: zero. Limites oficiais do Render grátis (lidos em 02/12/2026): 750 horas por mês (o uso de 9h às 12h em dias úteis dá cerca de 66 horas), 512 MB de memória, dorme após 15 minutos sem tráfego e leva cerca de 1 minuto para acordar. O programa manda uma mensagem mínima a cada 4 minutos para o servidor não dormir no meio da conversa. A primeira pessoa do dia espera até 1 minuto (o programa avisa "Acordando a sala"). Plano B se a espera incomodar: Cloudflare Workers com Durable Objects (grátis, sem espera), mas exige reescrever o servidor.
+Custo: zero. Limites oficiais do Render grátis (lidos em 02/12/2026): 750 horas por mês (o uso de 9h às 12h em dias úteis dá cerca de 66 horas), 512 MB de memória, dorme após 15 minutos sem tráfego e leva cerca de 1 minuto para acordar. O programa chama `/health` a cada 5 minutos enquanto está aberto, para o servidor não dormir. Mesmo aberto o mês inteiro, 24 horas por dia, dá no máximo 744 horas, dentro das 750 grátis (desde que seja o único serviço grátis nessa conta do Render). A primeira pessoa do dia espera até 1 minuto (o programa avisa "Acordando a sala"). Plano B se a espera incomodar: Cloudflare Workers com Durable Objects (grátis, sem espera), mas exige reescrever o servidor.
 
 ## Instalar nos outros 3 computadores
 
-1. Copie `dist\Sala da Familia Setup 1.1.0.exe` para o computador (pendrive ou WhatsApp). Este arquivo contém a chave: passe só para a família.
+1. Copie `dist\Sala da Familia Setup 1.2.0.exe` para o computador (pendrive ou WhatsApp). Este arquivo contém a chave: passe só para a família.
 2. Dê dois cliques. Instala sozinho, cria o ícone "Sala da Familia" na área de trabalho e abre.
 3. Se o Windows mostrar "O Windows protegeu seu computador" (o instalador não é assinado): clique em "Mais informações" e depois em "Executar assim mesmo".
 4. Na primeira vez, digite o nome e clique em "Entrar na sala". Cada pessoa com um nome diferente.

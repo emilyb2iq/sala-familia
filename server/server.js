@@ -24,7 +24,9 @@ function keyOk(candidate) {
 
 const server = http.createServer((req, res) => {
   if (req.url === '/health' || req.url === '/') {
-    res.writeHead(200, { 'content-type': 'text/plain' });
+    // O programa chama /health a cada 5 min para o Render gratis nao dormir.
+    if (process.env.SALA_DEBUG) console.log('health', new Date().toISOString());
+    res.writeHead(200, { 'content-type': 'text/plain', 'access-control-allow-origin': '*', 'cache-control': 'no-store' });
     res.end('ok');
     return;
   }
@@ -77,15 +79,24 @@ wss.on('connection', (ws) => {
       if (!keyOk(msg.key)) { ws.close(4001, 'chave invalida'); return; }
       const name = String(msg.name || '').trim().slice(0, 24) || 'Sem nome';
       if (peers.size >= MAX_PEERS) { ws.close(4002, 'sala cheia'); return; }
-      // Mesma pessoa reconectando: derruba a conexao antiga.
+      // Cada copia do programa manda um codigo fixo (cid). Mesmo codigo = a mesma
+      // pessoa voltando (queda de internet ou do servidor): troca a conexao sem
+      // avisar saida, assim a chamada direta entre os PCs nao e desfeita.
+      const cid = typeof msg.cid === 'string' && /^[a-f0-9]{16,48}$/.test(msg.cid) ? msg.cid : null;
+      const id = cid || crypto.randomBytes(6).toString('hex');
+      const prev = peers.get(id);
+      if (prev) {
+        peers.delete(id);
+        try { prev.ws.close(4004, 'reconectado'); } catch {}
+      }
+      // Mesmo nome com outro codigo: outra copia aberta em outro lugar. Fica a nova.
       for (const [oid, op] of peers) {
         if (op.name.toLowerCase() === name.toLowerCase()) {
           peers.delete(oid);
-          broadcast({ t: 'leave', id: oid });
+          broadcast({ t: 'leave', id: oid, bye: true });
           try { op.ws.close(4003, 'substituido'); } catch {}
         }
       }
-      const id = crypto.randomBytes(6).toString('hex');
       me = { id, ws, name, state: cleanState(msg.state) };
       clearTimeout(timer);
       send(ws, { t: 'welcome', id, peers: snapshot() });
@@ -98,6 +109,8 @@ wss.on('connection', (ws) => {
       const dest = peers.get(msg.to);
       if (dest) send(dest.ws, { t: 'sig', from: me.id, data: msg.data });
       else if (process.env.SALA_DEBUG) console.log('sinal sem destino', me.name, '->', msg.to);
+    } else if (msg.t === 'bye') {
+      me.bye = true; // fechou o programa: saida de verdade
     } else if (msg.t === 'state') {
       me.state = cleanState(msg.state);
       broadcast({ t: 'state', id: me.id, state: me.state }, me.id);
@@ -108,7 +121,7 @@ wss.on('connection', (ws) => {
     clearTimeout(timer);
     if (me && peers.get(me.id) === me) {
       peers.delete(me.id);
-      broadcast({ t: 'leave', id: me.id });
+      broadcast({ t: 'leave', id: me.id, bye: me.bye });
     }
   });
   ws.on('error', () => {});
