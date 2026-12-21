@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; style-src 'self' 'unsafe-inline'; connect-src *">
-<title>Sala da Família</title>
+<title>Sala de Operações FOREX</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div id="app">
   <aside id="side">
-    <div class="brand"><span class="dot"></span> Sala da Família</div>
+    <div class="brand"><span class="dot"></span> Sala de Operações FOREX</div>
     <div class="sec">Na sala <span id="count">0</span></div>
     <ul id="people"></ul>
     <div id="status" class="status">Conectando...</div>
@@ -37,6 +37,7 @@
     <button id="btnLoss" class="btn loss" title="Marcar uma operação perdedora">+ LOSS</button>
     <button id="btnUndo" class="btn ghost" title="Desfaz a última marcação de hoje">Desfazer</button>
     <span class="spacer"></span>
+    <button id="btnRemote" class="btn ghost" title="Senha deste computador para acesso remoto">Acesso remoto</button>
     <span id="net" class="net"></span>
   </footer>
 </div>
@@ -59,10 +60,63 @@
   </div>
 </div>
 
+<!-- acesso remoto: tela de quem controla -->
+<div id="rcView" class="hidden">
+  <div id="rcBar">
+    <span class="dot"></span><span id="rcTitle">Controlando</span>
+    <span id="rcState" class="rcstate"></span>
+    <span class="spacer"></span>
+    <span id="rcScreens"></span>
+    <button id="rcWin" class="btn sm" title="Tecla Windows no outro computador">Tecla Win</button>
+    <button id="rcAltTab" class="btn sm" title="Alt+Tab no outro computador">Alt+Tab</button>
+    <button id="rcMic" class="btn sm">Microfone</button>
+    <button id="rcFull" class="btn sm">Tela cheia</button>
+    <button id="rcExit" class="btn sm danger">Sair do acesso remoto</button>
+  </div>
+  <div id="rcStage" tabindex="0"><video id="rcVideo" autoplay muted playsinline></video>
+    <div id="rcWait">Conectando à tela...</div></div>
+</div>
+
+<!-- pedido de acesso (no computador de quem vai ser controlado) -->
+<div id="rcAskModal" class="modal hidden">
+  <div class="card">
+    <h2 id="rcAskTitle"></h2>
+    <p>Ele vai ver sua tela e usar o mouse e o teclado. Você pode encerrar a qualquer momento pelo aviso no alto da tela.</p>
+    <p id="rcAskTimer" class="mut"></p>
+    <div class="row"><button id="rcAskNo" class="btn">Recusar</button><button id="rcAskYes" class="btn primary">Permitir</button></div>
+  </div>
+</div>
+
+<!-- senha do outro computador (em quem controla) -->
+<div id="rcPassModal" class="modal hidden">
+  <div class="card">
+    <h2 id="rcPassTitle"></h2>
+    <p id="rcPassMsg"></p>
+    <input id="rcPassInput" type="password" maxlength="64" placeholder="Senha do computador dele">
+    <label class="chk"><input id="rcPassSave" type="checkbox" checked> Salvar senha (não pede mais)</label>
+    <div class="row"><button id="rcPassCancel" class="btn">Cancelar</button><button id="rcPassAsk" class="btn">Pedir para ele permitir</button><button id="rcPassOk" class="btn primary">Entrar</button></div>
+  </div>
+</div>
+
+<!-- configuracao: senha deste computador -->
+<div id="rcSetModal" class="modal hidden">
+  <div class="card">
+    <h2>Acesso remoto</h2>
+    <p><b>Senha deste computador.</b> Com senha, quem souber a senha controla este PC sem você precisar clicar. Sem senha, aparece um pedido e você clica em Permitir.</p>
+    <p id="rcSetStatus" class="mut"></p>
+    <input id="rcSetInput" type="password" maxlength="64" placeholder="Nova senha (mínimo 4 caracteres)">
+    <div class="row"><button id="rcSetDel" class="btn">Tirar a senha</button><button id="rcSetOk" class="btn primary">Salvar senha</button></div>
+    <p><b>Senhas que eu salvei</b> (dos computadores que eu controlo):</p>
+    <ul id="rcSavedList"></ul>
+    <button id="rcSetClose" class="btn">Fechar</button>
+  </div>
+</div>
+
 <div id="errModal" class="modal hidden">
   <div class="card"><h2 id="errTitle"></h2><p id="errMsg"></p>
     <button id="errOk" class="btn primary">Entendi</button></div>
 </div>
 <script src="renderer.js"></script>
+<script src="remote.js"></script>
 </body>
 </html>

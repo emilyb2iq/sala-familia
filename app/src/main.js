@@ -1,7 +1,9 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, desktopCapturer, screen, session, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, desktopCapturer, screen, session, Menu, safeStorage, powerSaveBlocker } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
+const input = require('./input');
 
 // Modo teste: microfone falso, sem pedir nada.
 if (process.env.SALA_FAKE_MEDIA === '1') {
@@ -9,6 +11,9 @@ if (process.env.SALA_FAKE_MEDIA === '1') {
   app.commandLine.appendSwitch('use-fake-ui-for-media-stream');
 }
 if (process.env.SALA_USER_DATA) app.setPath('userData', process.env.SALA_USER_DATA);
+// O programa mudou de nome (Sala da Familia -> Sala de Operacoes FOREX): continua usando
+// a mesma pasta de dados, assim nome, placar e senhas nao se perdem.
+else app.setPath('userData', path.join(app.getPath('appData'), 'Sala da Familia'));
 
 const multi = !!process.env.SALA_USER_DATA;
 if (!multi && !app.requestSingleInstanceLock()) app.quit();
@@ -33,7 +38,7 @@ function createWindow() {
   win = new BrowserWindow({
     width: 1100, height: 700, minWidth: 760, minHeight: 520,
     backgroundColor: '#0b0f0c',
-    title: 'Sala da Família',
+    title: 'Sala de Operações FOREX',
     icon: path.join(__dirname, '..', 'build', 'icon.png'),
     autoHideMenuBar: true,
     webPreferences: {
@@ -46,6 +51,8 @@ function createWindow() {
   });
   if (!process.env.SALA_TEST_OUT) win.maximize(); // telas lado a lado precisam de espaco
   win.loadFile(path.join(__dirname, 'index.html'));
+  // Fechou a Sala: some o aviso de acesso remoto e nada fica apertado.
+  win.on('closed', () => { win = null; input.releaseAll(); closeBanner(); });
   // So em teste: salva uma foto da janela para conferir o visual.
   if (process.env.SALA_SHOT) {
     setTimeout(() => {
@@ -71,25 +78,12 @@ app.whenReady().then(() => {
       score: process.env.SALA_SCORE || '',
       shareAt: Number(process.env.SALA_SHARE_AT || 0),
       block: process.env.SALA_TEST_BLOCK || '', // simula pane: 'oferta' ou 'enderecos'
+      rc: process.env.SALA_RC || '', // acesso remoto em teste (JSON)
     },
   }));
 
-  ipcMain.handle('screens', async () => {
-    const displays = screen.getAllDisplays();
-    const primary = screen.getPrimaryDisplay().id;
-    const sources = await desktopCapturer.getSources({
-      types: ['screen'], thumbnailSize: { width: 480, height: 270 },
-    });
-    return sources.map((s, i) => {
-      const d = displays.find((x) => String(x.id) === s.display_id) || displays[i];
-      return {
-        id: s.id,
-        label: 'Tela ' + (i + 1) + (d ? ' (' + d.size.width + 'x' + d.size.height + ')' : '') +
-          (d && d.id === primary ? ' - principal' : ''),
-        thumb: s.thumbnail.toDataURL(),
-      };
-    });
-  });
+  ipcMain.handle('screens', (_e, opts) => listScreens(opts && opts.thumbs === false));
+  registerRemote();
 
   ipcMain.on('report', (_e, data) => {
     const out = process.env.SALA_TEST_OUT;
@@ -98,6 +92,146 @@ app.whenReady().then(() => {
 
   createWindow();
 });
+
+async function listScreens(noThumbs) {
+  const displays = screen.getAllDisplays();
+  const primary = screen.getPrimaryDisplay().id;
+  const sources = await desktopCapturer.getSources({
+    types: ['screen'], thumbnailSize: noThumbs ? { width: 0, height: 0 } : { width: 480, height: 270 },
+  });
+  return sources.map((s, i) => {
+    const d = displays.find((x) => String(x.id) === s.display_id) || displays[i];
+    return {
+      id: s.id,
+      displayId: d ? d.id : null,
+      primary: !!(d && d.id === primary),
+      label: 'Tela ' + (i + 1) + (d ? ' (' + d.size.width + 'x' + d.size.height + ')' : '') +
+        (d && d.id === primary ? ' - principal' : ''),
+      thumb: noThumbs ? '' : s.thumbnail.toDataURL(),
+    };
+  });
+}
+
+// ---------- acesso remoto ----------
+// Senha deste PC: guardada so como resumo (scrypt), nunca a senha em si.
+// Senhas dos outros PCs que eu salvei: cifradas pelo Windows (DPAPI), so este usuario abre.
+const remoteFile = () => path.join(app.getPath('userData'), 'acesso-remoto.json');
+function readRemote() {
+  try { return JSON.parse(fs.readFileSync(remoteFile(), 'utf8')); } catch (e) { return {}; }
+}
+function writeRemote(data) {
+  fs.writeFileSync(remoteFile(), JSON.stringify(data, null, 2));
+}
+const failures = []; // horarios das senhas erradas (trava apos 5 em 10 min)
+let banner = null;
+let blocker = null;
+let ctlDisplayId = null;
+
+function displayRect() {
+  const displays = screen.getAllDisplays();
+  const d = displays.find((x) => x.id === ctlDisplayId) || screen.getPrimaryDisplay();
+  return screen.dipToScreenRect(null, d.bounds); // pixels fisicos, como o Windows usa
+}
+
+function showBanner(name) {
+  closeBanner();
+  const d = screen.getAllDisplays().find((x) => x.id === ctlDisplayId) || screen.getPrimaryDisplay();
+  const w = 430, h = 40;
+  banner = new BrowserWindow({
+    width: w, height: h, x: Math.round(d.workArea.x + (d.workArea.width - w) / 2), y: d.workArea.y + 4,
+    frame: false, resizable: false, movable: true, alwaysOnTop: true, skipTaskbar: true, focusable: false,
+    transparent: true, hasShadow: false, show: false,
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false },
+  });
+  banner.setAlwaysOnTop(true, 'screen-saver');
+  banner.loadFile(path.join(__dirname, 'banner.html'), { query: { n: String(name || '').slice(0, 24) } });
+  banner.once('ready-to-show', () => banner && banner.showInactive());
+  banner.on('closed', () => { banner = null; });
+}
+function closeBanner() {
+  if (banner) { try { banner.destroy(); } catch (e) { /* ignora */ } banner = null; }
+}
+
+function registerRemote() {
+  ipcMain.handle('rc-pass-status', () => ({ has: !!readRemote().pass }));
+  ipcMain.handle('rc-pass-set', (_e, pass) => {
+    const data = readRemote();
+    pass = String(pass || '');
+    if (!pass) delete data.pass;
+    else {
+      if (pass.length < 4) return { ok: false, msg: 'Use pelo menos 4 caracteres.' };
+      const salt = crypto.randomBytes(16);
+      data.pass = { salt: salt.toString('hex'), hash: crypto.scryptSync(pass, salt, 32).toString('hex') };
+    }
+    writeRemote(data);
+    return { ok: true };
+  });
+  ipcMain.handle('rc-pass-check', (_e, pass) => {
+    const data = readRemote();
+    if (!data.pass) return 'sem-senha';
+    const now = Date.now();
+    while (failures.length && now - failures[0] > 10 * 60 * 1000) failures.shift();
+    if (failures.length >= 5) return 'bloqueado';
+    const salt = Buffer.from(data.pass.salt, 'hex');
+    const got = crypto.scryptSync(String(pass || ''), salt, 32);
+    const want = Buffer.from(data.pass.hash, 'hex');
+    if (got.length === want.length && crypto.timingSafeEqual(got, want)) { failures.length = 0; return 'ok'; }
+    failures.push(now);
+    return failures.length >= 5 ? 'bloqueado' : 'senha';
+  });
+
+  const canCipher = () => { try { return safeStorage.isEncryptionAvailable(); } catch (e) { return false; } };
+  ipcMain.handle('rc-saved-get', (_e, name) => {
+    const s = (readRemote().saved || {})[String(name || '').toLowerCase()];
+    if (!s || !canCipher()) return null;
+    try { return safeStorage.decryptString(Buffer.from(s, 'base64')); } catch (e) { return null; }
+  });
+  ipcMain.handle('rc-saved-set', (_e, name, pass) => {
+    if (!canCipher()) return false;
+    const data = readRemote();
+    data.saved = data.saved || {};
+    data.saved[String(name || '').toLowerCase()] = safeStorage.encryptString(String(pass || '')).toString('base64');
+    writeRemote(data);
+    return true;
+  });
+  ipcMain.handle('rc-saved-del', (_e, name) => {
+    const data = readRemote();
+    if (data.saved) delete data.saved[String(name || '').toLowerCase()];
+    writeRemote(data);
+    return true;
+  });
+  ipcMain.handle('rc-saved-list', () => Object.keys(readRemote().saved || {}));
+
+  // Comeca a ser controlado: aviso fixo na tela e PC sem dormir.
+  ipcMain.handle('rc-start', (_e, opts) => {
+    ctlDisplayId = opts && opts.displayId != null ? Number(opts.displayId) : null;
+    showBanner(opts && opts.name);
+    if (blocker === null || !powerSaveBlocker.isStarted(blocker)) blocker = powerSaveBlocker.start('prevent-display-sleep');
+    return true;
+  });
+  ipcMain.handle('rc-display', (_e, displayId) => { ctlDisplayId = displayId != null ? Number(displayId) : null; return true; });
+  ipcMain.handle('rc-stop', () => {
+    input.releaseAll();
+    closeBanner();
+    if (blocker !== null && powerSaveBlocker.isStarted(blocker)) powerSaveBlocker.stop(blocker);
+    blocker = null;
+    return true;
+  });
+  ipcMain.handle('rc-release', () => { input.releaseAll(); return true; });
+  ipcMain.on('rc-in', (_e, ev) => {
+    try { input.handle(ev, ev && ev.t === 'rc-m' ? displayRect() : null); } catch (e) { /* ignora */ }
+  });
+  // Botao "Encerrar" do aviso na tela.
+  ipcMain.on('rc-banner-end', () => { if (win) win.webContents.send('rc-banner-end'); });
+  // Pedido de acesso: traz a Sala para frente para a pessoa ver.
+  ipcMain.on('rc-attention', () => {
+    if (!win) return;
+    if (win.isMinimized()) win.restore();
+    win.show(); win.focus(); win.flashFrame(true);
+    setTimeout(() => { try { win.flashFrame(false); } catch (e) { /* ignora */ } }, 8000);
+  });
+  ipcMain.on('fullscreen', (_e, on) => { if (win) win.setFullScreen(!!on); });
+}
 
 app.on('second-instance', () => {
   if (win) { if (win.isMinimized()) win.restore(); win.focus(); }

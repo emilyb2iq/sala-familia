@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'">
+<style>
+  html,body{margin:0;height:100%;background:transparent;overflow:hidden;font:13px "Segoe UI",system-ui,sans-serif;-webkit-user-select:none}
+  .bar{height:36px;margin:2px;border-radius:18px;background:rgba(10,20,12,.92);border:1px solid #39ff14;color:#e6f2e8;
+       display:flex;align-items:center;gap:10px;padding:0 6px 0 14px;-webkit-app-region:drag}
+  .dot{width:9px;height:9px;border-radius:50%;background:#39ff14;box-shadow:0 0 8px #39ff14}
+  .t{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  button{-webkit-app-region:no-drag;background:#3a1616;color:#ffd6d6;border:1px solid #ff4d4d;border-radius:14px;padding:4px 12px;font:12px "Segoe UI";cursor:pointer}
+</style>
+</head>
+<body>
+<div class="bar"><span class="dot"></span><span class="t" id="t"></span><button id="end">Encerrar</button></div>
+<script>
+  const n = new URLSearchParams(location.search).get('n') || 'Alguém';
+  document.getElementById('t').textContent = n + ' está controlando este computador';
+  document.getElementById('end').onclick = () => window.sala.bannerEnd();
+</script>
+</body>
+</html>

@@ -14,5 +14,5 @@ if (-not (Test-Path node_modules)) { cmd /c "npm install 2>&1" }
 cmd /c "npm run dist 2>&1"
 if ($LASTEXITCODE -ne 0) { throw 'Falha ao gerar o instalador' }
 Write-Host ''
-$versao = (Get-Content (Join-Path $app 'package.json') -Raw | ConvertFrom-Json).version
-Write-Host 'Pronto. Instalador em:' (Join-Path $PSScriptRoot "dist\Sala da Familia Setup $versao.exe")
+$pkg = Get-Content (Join-Path $app 'package.json') -Raw | ConvertFrom-Json
+Write-Host 'Pronto. Instalador em:' (Join-Path $PSScriptRoot "dist\$($pkg.productName) Setup $($pkg.version).exe")

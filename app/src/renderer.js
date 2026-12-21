@@ -153,6 +153,7 @@ function renderPeople() {
     if (sc && sc.day === today() && (sc.win || sc.loss)) {
       const b = document.createElement('span'); b.className = 'badge wl'; b.textContent = sc.win + 'W ' + sc.loss + 'L'; li.append(b);
     }
+    rcPeopleExtras(li, p);
     els.people.append(li);
   }
 }
@@ -224,7 +225,11 @@ function createPeer(id, name, state, initiator) {
       peer.audioEl.srcObject = e.streams[0] || new MediaStream([e.track]);
       if (!peer.meter) peer.meter = makeMeter(peer.audioEl.srcObject, (l) => markSpeaking(id, l));
     } else if (e.track.kind === 'video') {
-      peer.videoStream = e.streams[0] || new MediaStream([e.track]);
+      const st = e.streams[0] || new MediaStream([e.track]);
+      peer.streams = peer.streams || new Map();
+      peer.streams.set(st.id, st);
+      if (rcClaimStream(peer, st)) return; // tela do acesso remoto: vai para a visao de controle
+      peer.videoStream = st;
       updateTile(peer);
     }
   };
@@ -247,6 +252,8 @@ function addLocalTracks(peer) {
     pc.addTransceiver('audio', { direction: 'recvonly' });
   }
   if (screenStream) addScreenTo(peer);
+  rcSetupDc(peer);   // canal direto do acesso remoto
+  rcAddCtlTo(peer);  // se essa pessoa me controla, a tela de controle volta junto
 }
 
 // So no modo teste: derruba as mensagens da primeira tentativa de cada dupla.
@@ -330,7 +337,7 @@ function watchPeer(peer) {
     // Saiu do servidor e a voz direta tambem parou: saiu da sala.
     if (peer.staleSince) {
       if (pc.connectionState !== 'connected' && now - peer.staleSince > 6000) {
-        toast(peer.name + ' saiu da sala', ''); removePeer(peer.id); renderRank(); return;
+        toast(peer.name + ' saiu da sala', ''); rcPeerGone(peer.id); removePeer(peer.id); renderRank(); return;
       }
       return; // fora do servidor: nunca recomeca (sem servidor a outra ponta nao recebe nada)
     }
@@ -368,7 +375,10 @@ async function tuneSenders(pc) {
       const p = s.getParameters();
       if (!p.encodings || !p.encodings.length) p.encodings = [{}];
       if (s.track.kind === 'audio') { p.encodings[0].maxBitrate = 40000; p.encodings[0].priority = 'high'; p.encodings[0].networkPriority = 'high'; }
-      else { p.encodings[0].maxBitrate = 2200000; p.encodings[0].maxFramerate = 12; p.degradationPreference = 'maintain-resolution'; }
+      else if (rcOut.track && s.track === rcOut.track) {
+        // Tela do acesso remoto: mais quadros e mais banda, para o mouse responder rapido.
+        p.encodings[0].maxBitrate = 8000000; p.encodings[0].maxFramerate = 60; p.encodings[0].priority = 'high'; p.encodings[0].networkPriority = 'high'; p.degradationPreference = 'balanced';
+      } else { p.encodings[0].maxBitrate = 2200000; p.encodings[0].maxFramerate = 12; p.degradationPreference = 'maintain-resolution'; }
       await s.setParameters(p);
     } catch (e) { /* alguns campos podem nao ser aceitos */ }
   }
@@ -572,7 +582,7 @@ function connect() {
       if (!p) return;
       // Saiu de verdade (fechou o programa): tira na hora. Caiu do servidor: espera,
       // porque a voz pode continuar direto entre os PCs.
-      if (m.bye) { toast(p.name + ' saiu da sala', ''); removePeer(m.id); renderRank(); }
+      if (m.bye) { toast(p.name + ' saiu da sala', ''); rcPeerGone(m.id); removePeer(m.id); renderRank(); }
       else if (!p.staleSince) p.staleSince = performance.now();
     } else if (m.t === 'state') {
       const p = peers.get(m.id);
@@ -634,6 +644,7 @@ async function collectStats() {
     out.peers.push(rep);
   }
   out.tiles = [...document.querySelectorAll('.tile video')].map((v) => ({ w: v.videoWidth, h: v.videoHeight, t: Math.round(v.currentTime * 10) / 10, paused: v.paused })); out.created = window.__created || 0; out.removed = window.__removed || 0; out.status = els.status.textContent; out.wsReady = wsReady; out.dup = window.__dup || 0; out.nopeer = window.__nopeer || 0; out.rank = computeRank().map((r) => r.name + ':' + r.w + 'W' + r.l + 'L'); out.grid = els.tiles.style.gridTemplateColumns; out.toasts = window.__toasts || []; out.sharing = !!screenStream; out.err = window.__err || '';
+  out.rc = rcStatsOut();
   out.ts = Date.now();
   return out;
 }
@@ -655,7 +666,8 @@ async function askName() {
   });
 }
 
-(async function main() {
+// Espera todos os scripts da pagina (remote.js vem depois deste).
+async function main() {
   cfg = await window.sala.config();
   if (!cfg.serverUrl || !cfg.key) { setStatus('Sala sem configuração (config.json).', true); return; }
   myName = (cfg.test && cfg.test.name) || localStorage.getItem('nome') || '';
@@ -663,6 +675,7 @@ async function askName() {
   myId = myCid;
   renderPeople();
   await initMic();
+  await rcInit();
   connect();
   syncEmpty();
   // Sinal HTTP a cada 5 min enquanto o programa estiver aberto: o Render nao dorme
@@ -691,4 +704,5 @@ async function askName() {
       setTimeout(async () => { const l = await window.sala.screens(); if (l.length) startShare(l[0].id); }, 24000);
     }
   }
-})();
+}
+window.addEventListener('DOMContentLoaded', main);

@@ -1,4 +1,6 @@
-# Sala da Família
+# Sala de Operações FOREX
+
+(antes "Sala da Família"; a partir da 1.3.0 o programa tem o nome novo e mantém nome, placar e senhas da versão anterior)
 
 Sala de voz e tela só da família. Abre o programa e já está na sala. Sem link, sem reunião, sem autorização.
 
@@ -13,6 +15,9 @@ Sala de voz e tela só da família. Abre o programa e já está na sala. Sem lin
 - Se o servidor cair ou o Render dormir, a voz e as telas continuam (vão direto entre os PCs). O programa reconecta por trás em menos de 5 segundos depois que o servidor volta, e já acorda o Render na hora.
 - Sinal HTTP a cada 5 minutos enquanto o programa está aberto, para o Render não dormir no meio da conversa.
 - Abre maximizado.
+- Acesso remoto (1.3.0): botão "Controlar" ao lado de cada pessoa. Vê a tela inteira e usa mouse e teclado do outro PC, sem tempo limite. Só termina em "Sair do acesso remoto" (quem controla) ou "Encerrar" (aviso fixo no alto da tela de quem é controlado). Se a conexão cair, volta sozinho sem pedir de novo (o PC controlado espera até 10 minutos).
+- Senha do acesso remoto: botão "Acesso remoto". Sem senha, aparece um pedido e a pessoa clica em Permitir (recusa sozinho em 60 s). Com senha, quem souber entra direto; na primeira vez pede a senha e pode salvar (fica cifrada pelo Windows). 5 senhas erradas travam por 10 minutos.
+- Velocidade do acesso remoto: tela até 2560x1440 a 60 quadros por segundo, movimento do mouse num canal próprio sem fila, vídeo sem espera de quadros. Troca de monitor pelos botões "Tela 1", "Tela 2". Botões para tecla Windows e Alt+Tab (o PC de quem controla não deixa essas passarem).
 
 ## Como funciona
 
@@ -34,11 +39,21 @@ Sala de voz e tela só da família. Abre o programa e já está na sala. Sem lin
 - Versão nova junto com a 1.1.0: conversam normalmente; numa queda, a 1.1.0 ainda derruba a chamada dela (precisa atualizar), mas volta sozinha.
 - Voz nos dois sentidos com perda zero e buffer de 20 a 30 ms. Programa empacotado conectado no servidor real do Render.
 
+## Acesso remoto: testado (cópias no mesmo PC, mouse e teclado gravados em arquivo)
+
+- Senha certa, senha salva (entra só com o clique), senha errada e nova tentativa, sem senha com Permitir, Recusar.
+- Clique caiu no centro exato do monitor principal (2560x1080); troca para o segundo monitor.
+- Conexão derrubada no meio: voltou sozinha sem pedir de novo. Ao sair, tecla que ficou apertada foi solta.
+- Duas pessoas controlando ao mesmo tempo (A controla B enquanto C controla A).
+- Mouse e teclado de verdade no Windows pelo programa empacotado (sem compilar nada).
+
 ## Não testado
 
 - Entre casas diferentes (roteadores e operadoras reais). É aí que pode precisar de TURN.
 - Escolha entre dois monitores reais (aqui só havia um).
 - Aviso do Windows 11 para o microfone em outro PC.
+- Acesso remoto entre casas diferentes (atraso real depende da internet das duas casas).
+- Limites do Windows no acesso remoto: tela de "Sim/Não" do administrador (UAC), tela de bloqueio e Ctrl+Alt+Del não podem ser controladas; programa aberto "como administrador" no PC controlado não recebe o mouse e o teclado.
 
 ## Servidor no Render (grátis)
 
@@ -57,8 +72,8 @@ Custo: zero. Limites oficiais do Render grátis (lidos em 02/12/2026): 750 horas
 
 ## Instalar nos outros 3 computadores
 
-1. Copie `dist\Sala da Familia Setup 1.2.0.exe` para o computador (pendrive ou WhatsApp). Este arquivo contém a chave: passe só para a família.
-2. Dê dois cliques. Instala sozinho, cria o ícone "Sala da Familia" na área de trabalho e abre.
+1. Copie `dist\Sala de Operacoes FOREX Setup 1.3.0.exe` para o computador (pendrive ou WhatsApp). Este arquivo contém a chave: passe só para a família.
+2. Dê dois cliques. Instala sozinho, cria o ícone "Sala de Operações FOREX" na área de trabalho e abre.
 3. Se o Windows mostrar "O Windows protegeu seu computador" (o instalador não é assinado): clique em "Mais informações" e depois em "Executar assim mesmo".
 4. Na primeira vez, digite o nome e clique em "Entrar na sala". Cada pessoa com um nome diferente.
 5. Se o microfone não funcionar: Configurações do Windows > Privacidade e segurança > Microfone > ligue "Permitir que aplicativos da área de trabalho acessem o microfone".

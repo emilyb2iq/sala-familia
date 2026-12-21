@@ -1,8 +1,8 @@
 {
   "name": "sala-familia",
-  "productName": "Sala da Familia",
-  "version": "1.2.0",
-  "description": "Sala de voz e tela da familia",
+  "productName": "Sala de Operacoes FOREX",
+  "version": "1.3.0",
+  "description": "Sala de Operações FOREX: voz, tela, placar e acesso remoto",
   "main": "src/main.js",
   "private": true,
   "scripts": {
@@ -11,10 +11,25 @@
   },
   "build": {
     "appId": "br.familia.sala",
-    "productName": "Sala da Familia",
-    "directories": { "output": "../dist" },
-    "files": ["src/**/*", "build/icon.png", "package.json"],
-    "extraResources": [{ "from": "config.json", "to": "config.json" }],
+    "productName": "Sala de Operacoes FOREX",
+    "directories": {
+      "output": "../dist"
+    },
+    "files": [
+      "src/**/*",
+      "build/icon.png",
+      "package.json",
+      "!node_modules/koffi/build/koffi/{darwin_*,freebsd_*,linux_*,openbsd_*,musl_*,win32_ia32,win32_arm64}/**",
+      "!node_modules/koffi/src/**",
+      "!node_modules/koffi/vendor/**",
+      "!node_modules/koffi/doc/**"
+    ],
+    "extraResources": [
+      {
+        "from": "config.json",
+        "to": "config.json"
+      }
+    ],
     "win": {
       "target": "nsis",
       "icon": "build/icon.ico"
@@ -25,11 +40,14 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "runAfterFinish": true,
-      "shortcutName": "Sala da Familia"
+      "shortcutName": "Sala de Operações FOREX"
     }
   },
   "devDependencies": {
     "electron": "^33.2.0",
     "electron-builder": "^25.1.8"
+  },
+  "dependencies": {
+    "koffi": "^2.16.4"
   }
 }
