@@ -4,3 +4,5 @@ app/config.json
 *.log
 test-out/
 .chave-local.txt
+remoto/config.json
+motor/

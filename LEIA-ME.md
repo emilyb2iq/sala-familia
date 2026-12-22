@@ -87,3 +87,14 @@ Para atualizar quem já tem a versão antiga: é só rodar o instalador novo por
 cd server; $env:SALA_KEY="uma-chave-com-16-letras-ou-mais"; node server.js
 cd ..\app; $env:SALA_SERVER="ws://localhost:8080"; $env:SALA_KEY="uma-chave-com-16-letras-ou-mais"; npm start
 ```
+
+## Acesso Remoto FOREX (programa separado, motor RustDesk)
+
+- Pasta `remoto/`. Instalador: `.\gerar-instalador-remoto.ps1` gera `dist\Acesso Remoto FOREX Setup <versão>.exe`.
+- Motor: RustDesk 1.5.5 oficial (github.com/rustdesk/rustdesk, AGPL-3.0), assinado por Purslane.
+  Arquivo `motor\rustdesk-1.5.5-x86_64.exe` (não vai para o Git). SHA256 24102101FEBD3CECD44A31B015C36221BB21BD5369A580435252B43353888CD9.
+- Servidor de endereços do RustDesk: o público dele. A imagem vai direto e criptografada entre os PCs.
+- A lista da família usa o mesmo servidor da Sala, na sala separada "remoto" (`hello-room`). Exige o servidor com salas (Render: Manual Deploy).
+- "Configurar este PC": um aviso do Windows (Sim). Instala o motor como serviço, grava a senha fixa
+  (com senha: entra direto; sem senha: quem está no PC clica em Aceitar) e desliga o som do PC controlado.
+- Teste sem motor de verdade: `test-out\remoto-rd.ps1` (RD_FAKE).

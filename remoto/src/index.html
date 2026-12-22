@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src *">
+<title>Acesso Remoto FOREX</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="remoto.css">
+</head>
+<body>
+<div id="app" class="rapp">
+  <aside id="side">
+    <div class="brand"><span class="dot"></span> Acesso Remoto FOREX</div>
+    <div class="sec">Família online <span id="count">0</span></div>
+    <ul id="people"></ul>
+    <div id="status" class="status">Conectando...</div>
+  </aside>
+  <main id="main">
+    <section class="box">
+      <div class="sec">Este computador</div>
+      <div class="me">
+        <div>
+          <div class="mut sm">Meu ID</div>
+          <div id="myId" class="bigid">—</div>
+        </div>
+        <div class="grow">
+          <div id="engState" class="mut">Verificando o motor...</div>
+          <div id="passState" class="mut"></div>
+        </div>
+        <button id="btnSetup" class="btn primary">Configurar este PC</button>
+      </div>
+    </section>
+
+    <section class="box">
+      <div class="sec">Conectar por ID</div>
+      <div class="row l">
+        <input id="manualId" maxlength="14" placeholder="ID do outro PC (ex.: 123 456 789)">
+        <button id="btnManual" class="btn">Controlar</button>
+      </div>
+    </section>
+
+    <section class="box">
+      <div class="sec">Senhas que eu salvei</div>
+      <ul id="savedList"></ul>
+    </section>
+
+    <p class="mut sm foot">Motor: RustDesk (código aberto). A imagem vai direto e criptografada entre os dois PCs.
+      Na janela de controle, use o menu de cima para qualidade da imagem, monitores e Ctrl+Alt+Del.</p>
+  </main>
+</div>
+<div id="toasts"></div>
+
+<div id="nameModal" class="modal hidden">
+  <div class="card">
+    <h2>Como você quer aparecer?</h2>
+    <p>Escreva seu nome (o mesmo da Sala). Só precisa fazer isso uma vez.</p>
+    <input id="nameInput" maxlength="24" placeholder="Seu nome">
+    <button id="nameOk" class="btn primary">Continuar</button>
+  </div>
+</div>
+
+<div id="setupModal" class="modal hidden">
+  <div class="card">
+    <h2>Configurar este PC</h2>
+    <p><b>Com senha:</b> quem souber a senha controla este PC sem ninguém precisar clicar (mesmo com a tela bloqueada).
+      <b>Sem senha:</b> cada acesso aparece aqui para você clicar em Aceitar.</p>
+    <input id="setupPass" type="password" maxlength="64" placeholder="Senha fixa (mínimo 6) ou vazio para sem senha">
+    <p class="mut sm">O Windows vai perguntar "Sim/Não": clique em Sim. Na primeira vez o motor é instalado (leva até 1 minuto).</p>
+    <div id="setupMsg" class="mut sm"></div>
+    <div class="row"><button id="setupCancel" class="btn">Cancelar</button><button id="setupOk" class="btn primary">Salvar</button></div>
+  </div>
+</div>
+
+<div id="passModal" class="modal hidden">
+  <div class="card">
+    <h2 id="passTitle">Senha</h2>
+    <p id="passText">Digite a senha do outro computador. Deixe vazio para pedir permissão a quem está lá.</p>
+    <input id="passInput" type="password" maxlength="64" placeholder="Senha do outro PC">
+    <label class="chk"><input id="passSave" type="checkbox" checked> Salvar senha (não pergunta mais)</label>
+    <div class="row"><button id="passCancel" class="btn">Cancelar</button><button id="passOk" class="btn primary">Controlar</button></div>
+  </div>
+</div>
+
+<div id="errModal" class="modal hidden">
+  <div class="card"><h2 id="errTitle"></h2><p id="errMsg"></p>
+    <button id="errOk" class="btn primary">Entendi</button></div>
+</div>
+<script src="renderer.js"></script>
+</body>
+</html>

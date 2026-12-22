@@ -35,17 +35,26 @@ const server = http.createServer((req, res) => {
 });
 
 const wss = new WebSocketServer({ server, maxPayload: 256 * 1024 });
-const peers = new Map(); // id -> { ws, name, state }
+// Salas separadas: 'sala' (voz e tela, o programa de sempre) e 'remoto' (Acesso
+// Remoto FOREX). Quem esta numa sala nao ve nem derruba quem esta na outra.
+const rooms = new Map(); // sala -> Map(id -> { ws, name, state, room })
+function roomOf(name) { if (!rooms.has(name)) rooms.set(name, new Map()); return rooms.get(name); }
+const ROOMS = new Set(['sala', 'remoto']);
 
 function send(ws, obj) {
   if (ws.readyState === 1) ws.send(JSON.stringify(obj));
 }
-function broadcast(obj, exceptId) {
+function broadcast(peers, obj, exceptId) {
   for (const [id, p] of peers) if (id !== exceptId) send(p.ws, obj);
 }
 // So aceita campos conhecidos e numeros pequenos: ninguem consegue mandar lixo para os outros.
-function cleanState(s) {
+function cleanState(s, room) {
   s = s && typeof s === 'object' ? s : {};
+  if (room === 'remoto') {
+    // ID do motor de acesso remoto (RustDesk): so numeros, ate 12.
+    const rd = String(s.rd || '').replace(/\s/g, '');
+    return { rd: /^\d{6,12}$/.test(rd) ? rd : '', eng: !!s.eng, busy: !!s.busy };
+  }
   const sc = s.score && typeof s.score === 'object' ? s.score : {};
   const n = (v) => Math.max(0, Math.min(100000, Math.floor(Number(v) || 0)));
   return {
@@ -57,7 +66,7 @@ function cleanState(s) {
     },
   };
 }
-function snapshot() {
+function snapshot(peers) {
   return [...peers].map(([id, p]) => ({ id, name: p.name, state: p.state }));
 }
 
@@ -75,7 +84,12 @@ wss.on('connection', (ws) => {
     if (!msg || typeof msg.t !== 'string') return;
 
     if (!me) {
-      if (msg.t !== 'hello') return;
+      // 'hello' = programa da Sala (sala de sempre). 'hello-room' = outros programas,
+      // com a sala escolhida. Servidor antigo ignora 'hello-room' (nao mistura nada).
+      if (msg.t !== 'hello' && msg.t !== 'hello-room') return;
+      const room = msg.t === 'hello' ? 'sala' : String(msg.room || '');
+      if (!ROOMS.has(room)) { ws.close(4005, 'sala desconhecida'); return; }
+      const peers = roomOf(room);
       if (!keyOk(msg.key)) { ws.close(4001, 'chave invalida'); return; }
       const name = String(msg.name || '').trim().slice(0, 24) || 'Sem nome';
       if (peers.size >= MAX_PEERS) { ws.close(4002, 'sala cheia'); return; }
@@ -95,42 +109,42 @@ wss.on('connection', (ws) => {
       for (const [oid, op] of peers) {
         if (op.name.toLowerCase() === name.toLowerCase()) {
           peers.delete(oid);
-          broadcast({ t: 'leave', id: oid, bye: true });
+          broadcast(peers, { t: 'leave', id: oid, bye: true });
           try { op.ws.close(4003, 'substituido'); } catch {}
         }
       }
-      me = { id, ws, name, state: cleanState(msg.state) };
+      me = { id, ws, name, room, peers, state: cleanState(msg.state, room) };
       clearTimeout(timer);
-      send(ws, { t: 'welcome', id, peers: snapshot() });
+      send(ws, { t: 'welcome', id, room, peers: snapshot(peers) });
       peers.set(id, me);
-      broadcast({ t: 'join', id, name, state: me.state }, id);
+      broadcast(peers, { t: 'join', id, name, state: me.state }, id);
       return;
     }
 
     if (msg.t === 'sig') {
-      const dest = peers.get(msg.to);
+      const dest = me.peers.get(msg.to);
       if (dest) send(dest.ws, { t: 'sig', from: me.id, data: msg.data });
       else if (process.env.SALA_DEBUG) console.log('sinal sem destino', me.name, '->', msg.to);
     } else if (msg.t === 'bye') {
       // Fechou o programa: saida de verdade. Avisa na hora, porque o proxy do
       // Render pode levar segundos para entregar o fechamento da conexao.
       me.bye = true;
-      if (peers.get(me.id) === me) {
-        peers.delete(me.id);
-        broadcast({ t: 'leave', id: me.id, bye: true });
+      if (me.peers.get(me.id) === me) {
+        me.peers.delete(me.id);
+        broadcast(me.peers, { t: 'leave', id: me.id, bye: true });
       }
       try { ws.close(1000, 'tchau'); } catch {}
     } else if (msg.t === 'state') {
-      me.state = cleanState(msg.state);
-      broadcast({ t: 'state', id: me.id, state: me.state }, me.id);
+      me.state = cleanState(msg.state, me.room);
+      broadcast(me.peers, { t: 'state', id: me.id, state: me.state }, me.id);
     }
   });
 
   ws.on('close', () => {
     clearTimeout(timer);
-    if (me && peers.get(me.id) === me) {
-      peers.delete(me.id);
-      broadcast({ t: 'leave', id: me.id, bye: me.bye });
+    if (me && me.peers.get(me.id) === me) {
+      me.peers.delete(me.id);
+      broadcast(me.peers, { t: 'leave', id: me.id, bye: me.bye });
     }
   });
   ws.on('error', () => {});
