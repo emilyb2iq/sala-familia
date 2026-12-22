@@ -619,7 +619,7 @@ function rcStatsOut() {
     out: rcOut.token ? { name: rcOut.name, cur: rcOut.cur, screens: rcOut.sources.length, grace: !!rcOut.grace } : null,
     in: rcIn.peerId ? { name: rcIn.name, on: !!rcIn.token, waiting: rcIn.waiting, cur: rcIn.cur, screens: rcIn.screens.length,
       view: !$('rcView').classList.contains('hidden'), video: v.videoWidth + 'x' + v.videoHeight, t: Math.round(v.currentTime * 10) / 10, stats: rcIn.lastStats || null } : null,
-    ask: !!rcAsk, log: rcLog, sent: rcSent, recv: rcRecv, drop: rcDrop, ack: rcIn.ack || null,
+    ask: !!rcAsk, log: rcLog, win: [window.screenX, window.screenY], sent: rcSent, recv: rcRecv, drop: rcDrop, ack: rcIn.ack || null,
   };
 }
 
@@ -660,6 +660,15 @@ async function rcInit() {
     ];
     window.sala.testInput(rcTest.moveOnly ? ev.slice(0, 3) : ev);
   }, rcTest.real);
+  // Clica no minimizar da janela da Sala do outro (ela fica em 100,100 900x600).
+  if (rcTest.titleAt) setTimeout(() => {
+    const X = (n) => n / 2559; const Y = (n) => n / 1079;
+    rcEv('teste: clica no minimizar');
+    rcSendIn({ t: 'rc-m', x: X(885), y: Y(115) });
+    rcSendIn({ t: 'rc-b', b: 0, d: 1 });
+    setTimeout(() => rcSendIn({ t: 'rc-b', b: 0, d: 0 }), 400);
+    setTimeout(() => { rcEv('teste: depois do minimizar'); rcSendIn({ t: 'rc-m', x: 0.9, y: 0.9 }); }, 2500);
+  }, rcTest.titleAt);
   if (rcTest.screenAt) setTimeout(() => rcSendIn({ t: 'rc-screen', i: 1 }), rcTest.screenAt);
   if (rcTest.resetAt) setTimeout(() => { const p = peers.get(rcIn.peerId); if (p) { rcEv('teste: derruba a conexao'); wsSend({ t: 'sig', to: p.id, data: { reset: 1 } }); resetPeer(p, true); } }, rcTest.resetAt);
   if (rcTest.exitAt) setTimeout(() => rcCloseView(true, 'Você saiu do acesso remoto'), rcTest.exitAt);

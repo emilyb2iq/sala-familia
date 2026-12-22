@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, desktopCapturer, screen, session, Menu, safeStorage, powerSaveBlocker } = require('electron');
+const { app, BrowserWindow, ipcMain, desktopCapturer, screen, session, Menu, safeStorage, powerSaveBlocker, utilityProcess, MessageChannelMain } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -50,6 +50,7 @@ function createWindow() {
       backgroundThrottling: false, // nao deixa o audio engasgar em segundo plano
     },
   });
+  if (/pinWin/.test(process.env.SALA_RC || '')) { win.setBounds({ x: 100, y: 100, width: 900, height: 600 }); win.setAlwaysOnTop(true); win.on('minimize', () => { try { fs.appendFileSync(path.join(app.getPath('userData'), 'teste-min.txt'), 'minimizou\n'); } catch (e) { /* ignora */ } }); }
   if (!process.env.SALA_TEST_OUT) win.maximize(); // telas lado a lado precisam de espaco
   win.loadFile(path.join(__dirname, 'index.html'));
   // Fechou a Sala: some o aviso de acesso remoto e nada fica apertado.
@@ -158,6 +159,25 @@ function relaunchAsAdmin() {
   setTimeout(() => app.quit(), 300);
 }
 
+// Processo do mouse/teclado (inject.js), com canal direto para a janela.
+let injector = null;
+function sendRect() { if (injector) { try { injector.postMessage({ t: 'rect', rect: displayRect() }); } catch (e) { /* ignora */ } } }
+function ensureInjector() {
+  if (!injector && win && !process.env.SALA_NO_INJECTOR) {
+    try {
+      const child = utilityProcess.fork(path.join(__dirname, 'inject.js'), [], { serviceName: 'Sala controle remoto' });
+      child.on('exit', () => { if (injector === child) injector = null; });
+      const { port1, port2 } = new MessageChannelMain();
+      child.postMessage({ t: 'port' }, [port1]);
+      win.webContents.postMessage('rc-port', null, [port2]);
+      injector = child;
+    } catch (e) { injector = null; }
+  }
+  sendRect();
+}
+app.whenReady().then(() => {
+  for (const ev of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(ev, sendRect);
+});
 const inStats = { n: 0, ok: 0, fail: 0, err: '' };
 // Falha ao mexer o mouse/teclado: avisa quem controla (no maximo a cada 3 s).
 let lastFail = 0;
@@ -242,13 +262,15 @@ function registerRemote() {
     let inputErr = '';
     try { if (!process.env.SALA_INPUT_DRY) input.load(); } catch (e) { inputErr = String(e && e.message || e); }
     ctlDisplayId = opts && opts.displayId != null ? Number(opts.displayId) : null;
+    ensureInjector();
     showBanner(opts && opts.name);
     if (blocker === null || !powerSaveBlocker.isStarted(blocker)) blocker = powerSaveBlocker.start('prevent-display-sleep');
     return { ok: !inputErr, err: inputErr };
   });
-  ipcMain.handle('rc-display', (_e, displayId) => { ctlDisplayId = displayId != null ? Number(displayId) : null; return true; });
+  ipcMain.handle('rc-display', (_e, displayId) => { ctlDisplayId = displayId != null ? Number(displayId) : null; sendRect(); return true; });
   ipcMain.handle('rc-stop', () => {
     input.releaseAll();
+    if (injector) injector.postMessage({ t: 'release' });
     closeBanner();
     if (blocker !== null && powerSaveBlocker.isStarted(blocker)) powerSaveBlocker.stop(blocker);
     blocker = null;
@@ -262,8 +284,9 @@ function registerRemote() {
     if (ok && on && !input.isElevated()) relaunchAsAdmin();
     return { ok };
   });
-  ipcMain.handle('rc-release', () => { input.releaseAll(); return true; });
+  ipcMain.handle('rc-release', () => { input.releaseAll(); if (injector) injector.postMessage({ t: 'release' }); return true; });
   ipcMain.on('rc-in', (_e, ev) => {
+    if (injector) { injector.postMessage({ t: 'in', ev }); return; }
     inStats.n++;
     try { input.handle(ev, ev && ev.t === 'rc-m' ? displayRect() : null); inStats.ok++; } catch (e) { inStats.fail++; inStats.err = String(e && e.message || e).slice(0, 200); inputFail(e); }
   });
