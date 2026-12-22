@@ -377,7 +377,12 @@ async function tuneSenders(pc) {
       if (s.track.kind === 'audio') { p.encodings[0].maxBitrate = 40000; p.encodings[0].priority = 'high'; p.encodings[0].networkPriority = 'high'; }
       else if (rcOut.track && s.track === rcOut.track) {
         // Tela do acesso remoto: mais quadros e mais banda, para o mouse responder rapido.
-        p.encodings[0].maxBitrate = 8000000; p.encodings[0].maxFramerate = 60; p.encodings[0].priority = 'high'; p.encodings[0].networkPriority = 'high'; p.degradationPreference = 'balanced';
+        // Rapida: no maximo 1920 de largura (menos para comprimir e enviar = menos atraso).
+        const st = s.track.getSettings ? s.track.getSettings() : {};
+        const sharp = rcOut.quality === 'nitida';
+        const down = !sharp && st.width > 1920 ? st.width / 1920 : 1;
+        p.encodings[0].scaleResolutionDownBy = down;
+        p.encodings[0].maxBitrate = sharp ? 8000000 : 5000000; p.encodings[0].maxFramerate = 60; p.encodings[0].priority = 'high'; p.encodings[0].networkPriority = 'high'; p.degradationPreference = 'maintain-framerate';
       } else { p.encodings[0].maxBitrate = 2200000; p.encodings[0].maxFramerate = 12; p.degradationPreference = 'maintain-resolution'; }
       await s.setParameters(p);
     } catch (e) { /* alguns campos podem nao ser aceitos */ }

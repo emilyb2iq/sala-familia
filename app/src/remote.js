@@ -74,6 +74,7 @@ function rcMessage(peer, m) {
     case 'rc-m': case 'rc-b': case 'rc-w': case 'rc-k': case 'rc-combo':
       if (rcOut.token && rcOut.peerId === peer.id) { rcRecv++; window.sala.rcIn(m); } else rcDrop++;
       break;
+    case 'rc-quality': if (rcOut.token && rcOut.peerId === peer.id) { rcOut.quality = m.q === 'nitida' ? 'nitida' : 'rapida'; tuneSenders(peer.pc); rcEv('imagem ' + rcOut.quality); } break;
     case 'rc-screen': if (rcOut.token && rcOut.peerId === peer.id) rcSwitchScreen(Number(m.i)); break;
     case 'rc-release': if (rcOut.token && rcOut.peerId === peer.id) window.sala.rcRelease(); break;
     case 'rc-end-ctl': if (rcOut.token && rcOut.peerId === peer.id) rcStopOut(false, peer.name + ' saiu do acesso remoto'); break;
@@ -97,8 +98,29 @@ setInterval(async () => {
   if (!p) return;
   let st = {};
   try { st = await window.sala.rcInStats(); } catch (e) { st = { err: 'sem resposta do programa' }; }
-  dcSend(p, { t: 'rc-ack', recv: rcRecv, drop: rcDrop, n: st.n, ok: st.ok, fail: st.fail, err: st.err || '', admin: !!st.admin });
+  const enc = await rcEncStats(p);
+  dcSend(p, { t: 'rc-ack', recv: rcRecv, drop: rcDrop, n: st.n, ok: st.ok, fail: st.fail, err: st.err || '', admin: !!st.admin, enc });
 }, 1000);
+
+// Como a imagem do controle esta saindo daqui (por segundo).
+let rcEncPrev = null;
+async function rcEncStats(p) {
+  const sender = p.pc.getSenders().find((s) => s.track && s.track === rcOut.track);
+  if (!sender) return null;
+  let o = null;
+  try { (await sender.getStats()).forEach((r) => { if (r.type === 'outbound-rtp' && r.kind === 'video') o = r; }); } catch (e) { return null; }
+  if (!o) return null;
+  const prev = rcEncPrev; rcEncPrev = o;
+  const d = (k) => (prev && o[k] != null && prev[k] != null ? o[k] - prev[k] : 0);
+  const frames = d('framesEncoded'); const pk = d('packetsSent');
+  return {
+    fps: frames, w: o.frameWidth || 0, h: o.frameHeight || 0,
+    encMs: frames ? Math.round(d('totalEncodeTime') / frames * 1000) : null,
+    sendMs: pk ? Math.round(d('totalPacketSendDelay') / pk * 1000) : null,
+    kbps: Math.round(d('bytesSent') * 8 / 1000),
+    lim: o.qualityLimitationReason || '', impl: o.encoderImplementation || '', q: rcOut.quality || 'rapida',
+  };
+}
 
 // O PC controlado nao conseguiu mexer o mouse/teclado: mostra o motivo.
 function rcShowInputErr(peer, m) {
@@ -211,7 +233,27 @@ function rcSendOk(peer) {
 function rcAddCtlTo(peer) {
   if (!rcOut.track || rcOut.peerId !== peer.id || !peer.ready) return;
   if (peer.pc.getSenders().some((s) => s.track === rcOut.track)) return;
-  try { peer.pc.addTrack(rcOut.track, rcOut.stream); } catch (e) { rcEv('addTrack falhou ' + e); }
+  try { peer.pc.addTrack(rcOut.track, rcOut.stream); } catch (e) { rcEv('addTrack falhou ' + e); return; }
+  rcPreferFast(peer);
+}
+// Prefere H264: no Windows ele usa a placa de video para comprimir (bem mais rapido
+// que o VP8 feito pelo processador). Se nao tiver, cai no VP8.
+function rcPreferFast(peer) {
+  try {
+    const tr = peer.pc.getTransceivers().find((t) => t.sender && t.sender.track === rcOut.track);
+    const caps = RTCRtpReceiver.getCapabilities && RTCRtpReceiver.getCapabilities('video'); // o Chrome confere contra esta lista
+    if (!tr || !caps || !tr.setCodecPreferences) return;
+    const rank = (c) => {
+      const m = c.mimeType.toLowerCase();
+      const f = c.sdpFmtpLine || '';
+      if (m === 'video/h264') return /packetization-mode=1/.test(f) ? (/profile-level-id=64/.test(f) ? 0 : 1) : 2; // 64...: aguenta tela grande
+      if (m === 'video/vp8') return 3;
+      if (m === 'video/rtx' || m === 'video/red' || m === 'video/ulpfec') return 5;
+      return 4;
+    };
+    tr.setCodecPreferences(caps.codecs.slice().sort((a, b) => rank(a) - rank(b)));
+    rcEv('prefere H264');
+  } catch (e) { rcEv('codec ' + e); }
 }
 function rcResumeOut(peer) {
   if (rcOut.grace) { clearTimeout(rcOut.grace); rcOut.grace = null; }
@@ -312,6 +354,7 @@ function rcOnGranted(peer, m) {
   rcIn.cur = Number(m.cur) || 0;
   rcIn.waiting = false;
   rcEv((first ? 'liberado por ' : 'retomado com ') + peer.name);
+  if (rcIn.quality === 'nitida') dcSend(peer, { t: 'rc-quality', q: 'nitida' });
   rcOpenView();
   rcAttach();
   renderPeople();
@@ -348,6 +391,7 @@ function rcOpenView() {
   view.classList.remove('hidden');
   rcRenderScreens();
   rcBindInput();
+  $('rcQual').textContent = rcIn.quality === 'nitida' ? 'Imagem nítida' : 'Imagem rápida';
   rcRefreshBar();
   setTimeout(() => $('rcStage').focus(), 30);
 }
@@ -401,17 +445,35 @@ async function rcStats() {
   const v = $('rcVideo');
   $('rcWait').style.display = v.srcObject && v.videoWidth ? 'none' : 'grid';
   if (!peer || !rcDcOpen(rcIn.peerId)) { rcRefreshBar(); return; }
-  let rtt = null; let frames = null; let w = 0; let h = 0;
+  let rtt = null; let frames = null; let w = 0; let h = 0; let inb = null;
   try {
     const stats = await peer.pc.getStats();
     stats.forEach((r) => {
       if (r.type === 'candidate-pair' && r.state === 'succeeded' && r.nominated && r.currentRoundTripTime != null) rtt = Math.round(r.currentRoundTripTime * 1000);
       if (r.type === 'inbound-rtp' && r.kind === 'video' && r.trackIdentifier && v.srcObject &&
-        v.srcObject.getVideoTracks().some((t) => t.id === r.trackIdentifier)) { frames = r.framesDecoded; w = r.frameWidth; h = r.frameHeight; }
+        v.srcObject.getVideoTracks().some((t) => t.id === r.trackIdentifier)) { frames = r.framesDecoded; w = r.frameWidth; h = r.frameHeight; inb = r; }
     });
   } catch (e) { /* ignora */ }
   const fps = frames != null && rcLastFrames != null ? Math.max(0, frames - rcLastFrames) : null;
   rcLastFrames = frames;
+  // Quanto cada etapa demora (ms): rede, comprimir e enviar no PC dele, fila e descomprimir aqui.
+  let lat = '';
+  const pv = rcIn.prevIn; rcIn.prevIn = inb;
+  const d = (k) => (inb && pv && inb[k] != null && pv[k] != null ? inb[k] - pv[k] : 0);
+  const jbN = d('jitterBufferEmittedCount'); const decN = d('framesDecoded');
+  const jb = jbN ? Math.round(d('jitterBufferDelay') / jbN * 1000) : null;
+  const dec = decN ? Math.round(d('totalDecodeTime') / decN * 1000) : null;
+  const en = rcIn.ack && Date.now() - (rcIn.ackAt || 0) < 4000 ? rcIn.ack.enc : null;
+  if (rtt != null) {
+    const parts = { rede: Math.round(rtt / 2), comprimir: en && en.encMs != null ? en.encMs : null, enviar: en && en.sendMs != null ? en.sendMs : null, fila: jb, abrir: dec };
+    const tot = 17 + Object.values(parts).reduce((a, b) => a + (b || 0), 0); // +17: captura de um quadro
+    lat = 'atraso da imagem ~' + tot + ' ms';
+    const lim = en && en.lim === 'cpu' ? ' | limite: processador do PC de ' + rcIn.name : (en && en.lim === 'bandwidth' ? ' | limite: internet' : '');
+    $('rcState').title = 'rede ' + parts.rede + ' | comprimir ' + parts.comprimir + ' | enviar ' + parts.enviar + ' | fila ' + parts.fila + ' | abrir ' + parts.abrir +
+      ' ms\ncompressor: ' + ((en && en.impl) || '?') + ' | descompressor: ' + ((inb && inb.decoderImplementation) || '?') + ' | ' + ((en && en.kbps) || 0) + ' kbps';
+    lat += lim;
+    rcIn.lastLat = { ...parts, tot, enc: en, dec: inb && inb.decoderImplementation };
+  }
   const el = $('rcState');
   if (rcIn.errUntil && Date.now() < rcIn.errUntil) { el.textContent = rcIn.errMsg; el.classList.add('err'); rcIn.lastStats = { rtt, fps, w, h }; return; }
   el.classList.remove('err');
@@ -422,9 +484,9 @@ async function rcStats() {
   else if (rcSent > 0 && !a.recv) mouse = 'mouse: não está chegando no PC de ' + rcIn.name;
   else if (a.fail && a.fail >= a.ok) mouse = 'mouse: chega mas o Windows de ' + rcIn.name + ' recusa (' + a.err + ')';
   else if (rcSent > 0) mouse = 'mouse ok';
-  el.textContent = [rtt != null ? rtt + ' ms' : '', fps != null ? fps + ' quadros/s' : '', w ? w + 'x' + h : '', mouse].filter(Boolean).join(' | ');
+  el.textContent = [lat, fps != null ? fps + ' quadros/s' : '', w ? w + 'x' + h : '', mouse].filter(Boolean).join(' | ');
   if (mouse && mouse !== 'mouse ok') el.classList.add('err');
-  rcIn.lastStats = { rtt, fps, w, h };
+  rcIn.lastStats = { rtt, fps, w, h, lat: rcIn.lastLat || null };
 }
 
 // ---------- mouse e teclado de quem controla ----------
@@ -514,6 +576,12 @@ function rcBindInput() {
   stage.addEventListener('blur', rcReleaseLocal);
 
   $('rcExit').onclick = () => rcCloseView(true, 'Você saiu do acesso remoto');
+  $('rcQual').onclick = () => {
+    rcIn.quality = rcIn.quality === 'nitida' ? 'rapida' : 'nitida';
+    rcSendIn({ t: 'rc-quality', q: rcIn.quality });
+    $('rcQual').textContent = rcIn.quality === 'nitida' ? 'Imagem nítida' : 'Imagem rápida';
+    stage.focus();
+  };
   $('rcWin').onclick = () => { rcSendIn({ t: 'rc-combo', keys: ['MetaLeft'] }); stage.focus(); };
   $('rcAltTab').onclick = () => { rcSendIn({ t: 'rc-combo', keys: ['AltLeft', 'Tab'] }); stage.focus(); };
   $('rcFull').onclick = () => { rcIn.full = !rcIn.full; window.sala.fullscreen(rcIn.full); $('rcFull').textContent = rcIn.full ? 'Sair da tela cheia' : 'Tela cheia'; stage.focus(); };
