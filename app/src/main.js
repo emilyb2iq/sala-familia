@@ -4,6 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const input = require('./input');
+const { execFile, spawn } = require('child_process');
 
 // Modo teste: microfone falso, sem pedir nada.
 if (process.env.SALA_FAKE_MEDIA === '1') {
@@ -133,6 +134,40 @@ function displayRect() {
   return screen.dipToScreenRect(null, d.bounds); // pixels fisicos, como o Windows usa
 }
 
+// Marca do proprio Windows (compatibilidade) que faz este .exe abrir como administrador.
+const LAYERS = 'HKCU\\Software\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\Layers';
+function adminAlwaysGet() {
+  return new Promise((res) => {
+    execFile('reg', ['query', LAYERS, '/v', process.execPath], { windowsHide: true }, (err, out) => res(!err && /RUNASADMIN/i.test(String(out))));
+  });
+}
+function adminAlwaysSet(on) {
+  const args = on ? ['add', LAYERS, '/v', process.execPath, '/t', 'REG_SZ', '/d', '~ RUNASADMIN', '/f'] : ['delete', LAYERS, '/v', process.execPath, '/f'];
+  return new Promise((res) => execFile('reg', args, { windowsHide: true }, (err) => res(!err || !on)));
+}
+// Fecha e abre de novo como administrador. Se a pessoa disser Nao no aviso do
+// Windows, desfaz a marca e abre normal (a Sala nunca fica fechada).
+function relaunchAsAdmin() {
+  const exe = process.execPath.replace(/'/g, "''");
+  const key = LAYERS;
+  const ps = "Start-Sleep -Milliseconds 1500; try { Start-Process -FilePath '" + exe + "' -Verb RunAs -ErrorAction Stop } catch { " +
+    "reg delete '" + key + "' /v '" + exe + "' /f | Out-Null; Start-Process -FilePath '" + exe + "' }";
+  try {
+    spawn('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', ps], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+  } catch (e) { return; }
+  setTimeout(() => app.quit(), 300);
+}
+
+const inStats = { n: 0, ok: 0, fail: 0, err: '' };
+// Falha ao mexer o mouse/teclado: avisa quem controla (no maximo a cada 3 s).
+let lastFail = 0;
+function inputFail(e) {
+  const now = Date.now();
+  if (now - lastFail < 3000 || !win) return;
+  lastFail = now;
+  try { win.webContents.send('rc-in-err', String(e && e.message || e)); } catch (err) { /* ignora */ }
+}
+
 function showBanner(name) {
   closeBanner();
   const d = screen.getAllDisplays().find((x) => x.id === ctlDisplayId) || screen.getPrimaryDisplay();
@@ -204,10 +239,12 @@ function registerRemote() {
 
   // Comeca a ser controlado: aviso fixo na tela e PC sem dormir.
   ipcMain.handle('rc-start', (_e, opts) => {
+    let inputErr = '';
+    try { if (!process.env.SALA_INPUT_DRY) input.load(); } catch (e) { inputErr = String(e && e.message || e); }
     ctlDisplayId = opts && opts.displayId != null ? Number(opts.displayId) : null;
     showBanner(opts && opts.name);
     if (blocker === null || !powerSaveBlocker.isStarted(blocker)) blocker = powerSaveBlocker.start('prevent-display-sleep');
-    return true;
+    return { ok: !inputErr, err: inputErr };
   });
   ipcMain.handle('rc-display', (_e, displayId) => { ctlDisplayId = displayId != null ? Number(displayId) : null; return true; });
   ipcMain.handle('rc-stop', () => {
@@ -217,9 +254,24 @@ function registerRemote() {
     blocker = null;
     return true;
   });
+  // Abrir a Sala sempre como administrador (para controlar Profit/MT5 abertos assim).
+  ipcMain.handle('rc-admin-status', async () => ({ elevated: input.isElevated(), always: await adminAlwaysGet(), packaged: app.isPackaged }));
+  ipcMain.handle('rc-admin-set', async (_e, on) => {
+    if (!app.isPackaged) return { ok: false, err: 'so no programa instalado' };
+    const ok = await adminAlwaysSet(!!on);
+    if (ok && on && !input.isElevated()) relaunchAsAdmin();
+    return { ok };
+  });
   ipcMain.handle('rc-release', () => { input.releaseAll(); return true; });
   ipcMain.on('rc-in', (_e, ev) => {
-    try { input.handle(ev, ev && ev.t === 'rc-m' ? displayRect() : null); } catch (e) { /* ignora */ }
+    inStats.n++;
+    try { input.handle(ev, ev && ev.t === 'rc-m' ? displayRect() : null); inStats.ok++; } catch (e) { inStats.fail++; inStats.err = String(e && e.message || e).slice(0, 200); inputFail(e); }
+  });
+  ipcMain.handle('rc-in-stats', () => ({ ...inStats, admin: input.isElevated() }));
+  // So para teste: mouse e teclado "de verdade" dentro da janela da Sala.
+  ipcMain.on('test-input', (_e, list) => {
+    if (!process.env.SALA_RC || !win) return;
+    for (const ev of list || []) { try { win.webContents.sendInputEvent(ev); } catch (e) { /* ignora */ } }
   });
   // Botao "Encerrar" do aviso na tela.
   ipcMain.on('rc-banner-end', () => { if (win) win.webContents.send('rc-banner-end'); });

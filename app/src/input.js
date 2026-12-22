@@ -55,12 +55,70 @@ function load() {
     SetCursorPos: user32.func('__stdcall', 'SetCursorPos', 'bool', ['int32', 'int32']),
     GetCursorPos: user32.func('__stdcall', 'GetCursorPos', 'bool', [koffi.out(koffi.pointer(POINT))]),
   };
+  // Para descobrir se a janela da frente e de um programa aberto como administrador.
+  try {
+    const kernel32 = koffi.load('kernel32.dll');
+    const advapi32 = koffi.load('advapi32.dll');
+    const shell32 = koffi.load('shell32.dll');
+    api.GetForegroundWindow = user32.func('__stdcall', 'GetForegroundWindow', 'void *', []);
+    api.GetWindowThreadProcessId = user32.func('__stdcall', 'GetWindowThreadProcessId', 'uint32', ['void *', koffi.out(koffi.pointer('uint32'))]);
+    api.OpenProcess = kernel32.func('__stdcall', 'OpenProcess', 'void *', ['uint32', 'bool', 'uint32']);
+    api.CloseHandle = kernel32.func('__stdcall', 'CloseHandle', 'bool', ['void *']);
+    api.OpenProcessToken = advapi32.func('__stdcall', 'OpenProcessToken', 'bool', ['void *', 'uint32', koffi.out(koffi.pointer('void *'))]);
+    api.GetTokenInformation = advapi32.func('__stdcall', 'GetTokenInformation', 'bool', ['void *', 'int', koffi.out(koffi.pointer('uint32')), 'uint32', koffi.out(koffi.pointer('uint32'))]);
+    api.IsUserAnAdmin = shell32.func('__stdcall', 'IsUserAnAdmin', 'bool', []);
+  } catch (e) { /* sem essa verificacao */ }
   return api;
 }
 
+// A Sala esta aberta como administrador?
+let selfAdmin = null;
+function isElevated() {
+  if (selfAdmin === null) { try { selfAdmin = !!load().IsUserAnAdmin(); } catch (e) { selfAdmin = false; } }
+  return selfAdmin;
+}
+function pidElevated(pid) {
+  const a = load();
+  const h = a.OpenProcess(0x1000, false, pid); // PROCESS_QUERY_LIMITED_INFORMATION
+  if (!h) return false;
+  try {
+    const tok = [null];
+    if (!a.OpenProcessToken(h, 0x0008, tok) || !tok[0]) return true; // sem acesso ao token: programa de administrador
+    try {
+      const v = [0]; const len = [0];
+      return a.GetTokenInformation(tok[0], 20, v, 4, len) ? v[0] !== 0 : false; // TokenElevation
+    } finally { a.CloseHandle(tok[0]); }
+  } finally { a.CloseHandle(h); }
+}
+// Janela da frente e de administrador e a Sala nao: o Windows joga fora o mouse e o teclado.
+let fgCache = { at: 0, hwnd: null, blocked: false };
+function foregroundBlocked() {
+  try {
+    const a = load();
+    if (!a.GetForegroundWindow || isElevated()) return false;
+    const hwnd = a.GetForegroundWindow();
+    const now = Date.now();
+    const key = hwnd ? koffi_addr(hwnd) : 0;
+    if (key === fgCache.hwnd && now - fgCache.at < 1000) return fgCache.blocked;
+    let blocked = false;
+    if (hwnd) {
+      const pid = [0];
+      a.GetWindowThreadProcessId(hwnd, pid);
+      if (pid[0] && pid[0] !== process.pid) blocked = pidElevated(pid[0]);
+    }
+    fgCache = { at: now, hwnd: key, blocked };
+    return blocked;
+  } catch (e) { return false; }
+}
+function koffi_addr(ptr) { try { return require('koffi').address(ptr); } catch (e) { return 0; } }
+
+// O Windows recusa em silencio (devolve 0) quando a janela da frente e de um
+// programa aberto como administrador e a Sala nao esta como administrador.
 function send(inputs) {
   const a = load();
-  return a.SendInput(inputs.length, inputs, a.size);
+  const n = a.SendInput(inputs.length, inputs, a.size);
+  if (n !== inputs.length) throw new Error('BLOQUEADO');
+  return n;
 }
 function keyInput(code, down) {
   if (VK[code]) return { type: INPUT_KEYBOARD, u: { ki: { wVk: VK[code], wScan: 0, dwFlags: down ? 0 : KEYUP, time: 0, dwExtraInfo: 0 } } };
@@ -90,13 +148,14 @@ function handle(ev, rect) {
     const px = Math.round(rect.x + x * (rect.width - 1));
     const py = Math.round(rect.y + y * (rect.height - 1));
     if (dryFile) return dry({ t: 'move', px, py });
-    load().SetCursorPos(px, py);
+    if (!load().SetCursorPos(px, py)) throw new Error('CURSOR');
   } else if (ev.t === 'rc-b') {
     const b = Number(ev.b);
     if (!(b === 0 || b === 1 || b === 2)) return;
     if (ev.d) buttonsDown.add(b); else buttonsDown.delete(b);
     if (dryFile) return dry({ t: 'button', b, d: !!ev.d });
     send([mouseInput(ev.d ? M_DOWN[b] : M_UP[b], 0)]);
+    if (ev.d && foregroundBlocked()) throw new Error('BLOQUEADO');
   } else if (ev.t === 'rc-w') {
     const dy = Math.max(-2400, Math.min(2400, Math.round(Number(ev.dy) || 0)));
     const dx = Math.max(-2400, Math.min(2400, Math.round(Number(ev.dx) || 0)));
@@ -112,6 +171,7 @@ function handle(ev, rect) {
     if (ev.d) keysDown.add(code); else keysDown.delete(code);
     if (dryFile) return dry({ t: 'key', code, d: !!ev.d });
     send([inp]);
+    if (ev.d && foregroundBlocked()) throw new Error('BLOQUEADO');
   } else if (ev.t === 'rc-combo') {
     // Atalhos que o PC de quem controla nao deixa passar (ex.: tecla Windows).
     const list = Array.isArray(ev.keys) ? ev.keys.map(String).filter((c) => keyInput(c, true)).slice(0, 4) : [];
@@ -132,4 +192,4 @@ function releaseAll() {
   try { send(list); } catch (e) { /* ignora */ }
 }
 
-module.exports = { handle, releaseAll, load, keyInput, SCAN };
+module.exports = { handle, releaseAll, load, keyInput, SCAN, isElevated, foregroundBlocked, pidElevated };

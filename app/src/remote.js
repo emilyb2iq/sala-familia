@@ -39,7 +39,7 @@ function rcSetupDc(peer) {
     mv.onmessage = (e) => {
       if (!(rcOut.token && rcOut.peerId === peer.id)) return;
       let m; try { m = JSON.parse(e.data); } catch (err) { return; }
-      if (m && m.t === 'rc-m') window.sala.rcIn(m);
+      if (m && m.t === 'rc-m') { rcRecv++; window.sala.rcIn(m); }
     };
     peer.mv = mv;
   } catch (e) { /* sem canal rapido: usa o normal */ }
@@ -72,7 +72,7 @@ function rcMessage(peer, m) {
     // ---- chegam em quem e controlado ----
     case 'rc-req': rcOnRequest(peer, m); break;
     case 'rc-m': case 'rc-b': case 'rc-w': case 'rc-k': case 'rc-combo':
-      if (rcOut.token && rcOut.peerId === peer.id) window.sala.rcIn(m);
+      if (rcOut.token && rcOut.peerId === peer.id) { rcRecv++; window.sala.rcIn(m); } else rcDrop++;
       break;
     case 'rc-screen': if (rcOut.token && rcOut.peerId === peer.id) rcSwitchScreen(Number(m.i)); break;
     case 'rc-release': if (rcOut.token && rcOut.peerId === peer.id) window.sala.rcRelease(); break;
@@ -82,9 +82,36 @@ function rcMessage(peer, m) {
     case 'rc-no': rcOnRefused(peer, m.why); break;
     case 'rc-ok': rcOnGranted(peer, m); break;
     case 'rc-cur': if (rcIn.peerId === peer.id) { rcIn.cur = Number(m.cur) || 0; rcRenderScreens(); } break;
+    case 'rc-ack': if (rcIn.peerId === peer.id) { rcIn.ack = m; rcIn.ackAt = Date.now(); } break;
+    case 'rc-err': if (rcIn.peerId === peer.id) rcShowInputErr(peer, m); break;
     case 'rc-end-out': if (rcIn.peerId === peer.id) rcCloseView(false, peer.name + ' encerrou o acesso remoto'); break;
     default: break;
   }
+}
+
+// Quem e controlado conta o que recebeu e aplicou e devolve a cada segundo.
+let rcRecv = 0; let rcDrop = 0;
+setInterval(async () => {
+  if (!rcOut.token) return;
+  const p = peers.get(rcOut.peerId);
+  if (!p) return;
+  let st = {};
+  try { st = await window.sala.rcInStats(); } catch (e) { st = { err: 'sem resposta do programa' }; }
+  dcSend(p, { t: 'rc-ack', recv: rcRecv, drop: rcDrop, n: st.n, ok: st.ok, fail: st.fail, err: st.err || '', admin: !!st.admin });
+}, 1000);
+
+// O PC controlado nao conseguiu mexer o mouse/teclado: mostra o motivo.
+function rcShowInputErr(peer, m) {
+  const n = peer.name;
+  const txt = m.why === 'BLOQUEADO'
+    ? 'O Windows de ' + n + ' bloqueou o mouse: a janela da frente é de um programa aberto como administrador. No PC de ' + n + ': botão Acesso remoto, marque "Abrir a Sala sempre como administrador".'
+    : m.why === 'CURSOR'
+      ? 'O Windows de ' + n + ' não deixou mover o mouse (tela bloqueada ou janela de administrador na frente).'
+      : 'A Sala de ' + n + ' não conseguiu ligar o controle do mouse: ' + (m.msg || m.why || 'erro desconhecido');
+  rcEv('erro no PC controlado: ' + (m.why || '') + ' ' + (m.msg || ''));
+  rcIn.errMsg = txt; rcIn.errUntil = Date.now() + 15000;
+  const el = $('rcState'); el.textContent = txt; el.classList.add('err');
+  toast(txt, 'err');
 }
 
 // ======================= quem e controlado =======================
@@ -169,9 +196,10 @@ async function rcGrant(peer) {
   if (!track || !p) { if (track) track.stop(); dcSend(p || peer, { t: 'rc-no', why: 'semtela' }); return; }
   rcOut = { peerId: p.id, name: p.name, token: rcRandom(16), stream: new MediaStream([track]), track, sources, cur: idx, grace: null };
   track.onended = () => rcStopOut(true, 'Captura da tela parou; acesso remoto encerrado');
-  await window.sala.rcStart({ displayId: sources[idx].displayId, name: p.name });
+  const st = await window.sala.rcStart({ displayId: sources[idx].displayId, name: p.name });
   rcEv('liberado para ' + p.name);
   rcSendOk(p);
+  if (st && st.ok === false) { rcEv('controle de mouse falhou ' + st.err); dcSend(p, { t: 'rc-err', why: 'CARREGAR', msg: String(st.err).slice(0, 200) }); }
   rcAddCtlTo(p);
   toast(p.name + ' está controlando seu computador', '');
   renderPeople();
@@ -385,8 +413,17 @@ async function rcStats() {
   const fps = frames != null && rcLastFrames != null ? Math.max(0, frames - rcLastFrames) : null;
   rcLastFrames = frames;
   const el = $('rcState');
+  if (rcIn.errUntil && Date.now() < rcIn.errUntil) { el.textContent = rcIn.errMsg; el.classList.add('err'); rcIn.lastStats = { rtt, fps, w, h }; return; }
   el.classList.remove('err');
-  el.textContent = [rtt != null ? rtt + ' ms' : '', fps != null ? fps + ' quadros/s' : '', w ? w + 'x' + h : ''].filter(Boolean).join(' | ');
+  // Mouse: o que eu mandei x o que o PC do outro recebeu e conseguiu aplicar.
+  let mouse = '';
+  const a = rcIn.ack;
+  if (!a || Date.now() - (rcIn.ackAt || 0) > 4000) mouse = 'mouse: o PC de ' + rcIn.name + ' não responde (versão antiga?)';
+  else if (rcSent > 0 && !a.recv) mouse = 'mouse: não está chegando no PC de ' + rcIn.name;
+  else if (a.fail && a.fail >= a.ok) mouse = 'mouse: chega mas o Windows de ' + rcIn.name + ' recusa (' + a.err + ')';
+  else if (rcSent > 0) mouse = 'mouse ok';
+  el.textContent = [rtt != null ? rtt + ' ms' : '', fps != null ? fps + ' quadros/s' : '', w ? w + 'x' + h : '', mouse].filter(Boolean).join(' | ');
+  if (mouse && mouse !== 'mouse ok') el.classList.add('err');
   rcIn.lastStats = { rtt, fps, w, h };
 }
 
@@ -394,11 +431,12 @@ async function rcStats() {
 let rcBound = false;
 const rcKeys = new Set();
 const rcButtons = new Set();
-function rcSendIn(m) { const p = peers.get(rcIn.peerId); if (p && rcIn.token) dcSend(p, m); }
+let rcSent = 0;
+function rcSendIn(m) { const p = peers.get(rcIn.peerId); if (p && rcIn.token && dcSend(p, m)) rcSent++; }
 function rcSendMove(m) {
   const p = peers.get(rcIn.peerId);
   if (!p || !rcIn.token) return;
-  if (p.mv && p.mv.readyState === 'open' && p.mv.bufferedAmount < 16384) { try { p.mv.send(JSON.stringify(m)); return; } catch (e) { /* cai no normal */ } }
+  if (p.mv && p.mv.readyState === 'open' && p.mv.bufferedAmount < 16384) { try { p.mv.send(JSON.stringify(m)); rcSent++; return; } catch (e) { /* cai no normal */ } }
   dcSend(p, m);
 }
 function rcPos(e) {
@@ -527,8 +565,21 @@ async function rcOpenSettings() {
     b.onclick = async () => { await window.sala.rcSavedDel(n); rcOpenSettings(); };
     li.append(s, b); list.append(li);
   }
+  const ad = await window.sala.rcAdminStatus();
+  $('rcAdminChk').checked = ad.always;
+  $('rcAdminChk').disabled = !ad.packaged;
+  $('rcAdminStatus').textContent = 'Agora a Sala está aberta ' + (ad.elevated ? 'COMO administrador.' : 'normal (sem administrador).');
   $('rcSetModal').classList.remove('hidden');
 }
+$('rcAdminChk').onchange = async () => {
+  const on = $('rcAdminChk').checked;
+  const ad = await window.sala.rcAdminStatus();
+  if (on && !ad.elevated) $('rcAdminStatus').textContent = 'A Sala vai fechar e abrir de novo. Clique em Sim no aviso do Windows.';
+  const r = await window.sala.rcAdminSet(on);
+  if (!r.ok) { $('rcAdminChk').checked = !on; $('rcAdminStatus').textContent = 'Não consegui mudar: ' + (r.err || 'erro'); return; }
+  if (!on) $('rcAdminStatus').textContent = 'Pronto. Na próxima vez a Sala abre normal.';
+  else if (ad.elevated) $('rcAdminStatus').textContent = 'Pronto. A Sala já está como administrador e vai abrir sempre assim.';
+};
 $('btnRemote').onclick = rcOpenSettings;
 $('rcSetClose').onclick = () => $('rcSetModal').classList.add('hidden');
 $('rcSetOk').onclick = async () => {
@@ -568,12 +619,18 @@ function rcStatsOut() {
     out: rcOut.token ? { name: rcOut.name, cur: rcOut.cur, screens: rcOut.sources.length, grace: !!rcOut.grace } : null,
     in: rcIn.peerId ? { name: rcIn.name, on: !!rcIn.token, waiting: rcIn.waiting, cur: rcIn.cur, screens: rcIn.screens.length,
       view: !$('rcView').classList.contains('hidden'), video: v.videoWidth + 'x' + v.videoHeight, t: Math.round(v.currentTime * 10) / 10, stats: rcIn.lastStats || null } : null,
-    ask: !!rcAsk, log: rcLog,
+    ask: !!rcAsk, log: rcLog, sent: rcSent, recv: rcRecv, drop: rcDrop, ack: rcIn.ack || null,
   };
 }
 
 // ---------- roteiro de teste (so com SALA_RC) ----------
 async function rcInit() {
+  window.sala.onRcInErr((why) => {
+    const p = peers.get(rcOut.peerId);
+    if (!rcOut.token || !p) return;
+    rcEv('falha ao mexer mouse/teclado ' + why);
+    dcSend(p, { t: 'rc-err', why: why === 'BLOQUEADO' || why === 'CURSOR' ? why : 'OUTRO', msg: String(why).slice(0, 200) });
+  });
   try { rcTest = JSON.parse((cfg.test && cfg.test.rc) || '{}') || {}; } catch (e) { rcTest = {}; }
   if (rcTest.pass) await window.sala.rcPassSet(rcTest.pass);
   if (rcTest.nopass) await window.sala.rcPassSet('');
@@ -582,13 +639,27 @@ async function rcInit() {
   setTimeout(() => { const p = find(); if (p) rcRequest(p, rcTest.pw ? { pass: rcTest.pw, save: !!rcTest.save } : {}); else rcEv('teste: pessoa nao achada'); }, rcTest.at || 10000);
   // Depois de liberado: mexe o mouse, clica, digita e rola.
   setTimeout(() => {
-    if (!rcIn.token) return;
+    if (!rcIn.token || rcTest.real) return;
     rcSendIn({ t: 'rc-m', x: 0.5, y: 0.5 });
     rcSendIn({ t: 'rc-b', b: 0, d: 1 }); rcSendIn({ t: 'rc-b', b: 0, d: 0 });
     for (const c of ['KeyO', 'KeyI']) { rcSendIn({ t: 'rc-k', c, d: 1 }); rcSendIn({ t: 'rc-k', c, d: 0 }); }
     rcSendIn({ t: 'rc-w', dy: -120, dx: 0 });
     rcSendIn({ t: 'rc-k', c: 'ShiftLeft', d: 1 }); // fica apertada: o fim do acesso tem que soltar
   }, (rcTest.at || 10000) + 6000);
+  // Mouse e teclado de verdade na janela (passa pelo mesmo caminho do usuario).
+  if (rcTest.real) setTimeout(() => {
+    const r = $('rcStage').getBoundingClientRect();
+    rcEv('teste: mouse real, tela ' + Math.round(r.width) + 'x' + Math.round(r.height) + ' foco ' + (document.activeElement && document.activeElement.id));
+    const x = Math.round(r.left + r.width * 0.25); const y = Math.round(r.top + r.height * 0.75);
+    const ev = [
+      { type: 'mouseMove', x: x - 40, y: y - 30 }, { type: 'mouseMove', x: x - 20, y: y - 10 }, { type: 'mouseMove', x, y },
+      { type: 'mouseDown', x, y, button: 'left', clickCount: 1 }, { type: 'mouseUp', x, y, button: 'left', clickCount: 1 },
+      { type: 'mouseDown', x, y, button: 'right', clickCount: 1 }, { type: 'mouseUp', x, y, button: 'right', clickCount: 1 },
+      { type: 'mouseWheel', x, y, deltaX: 0, deltaY: -120 },
+      { type: 'keyDown', keyCode: 'A' }, { type: 'char', keyCode: 'a' }, { type: 'keyUp', keyCode: 'A' },
+    ];
+    window.sala.testInput(rcTest.moveOnly ? ev.slice(0, 3) : ev);
+  }, rcTest.real);
   if (rcTest.screenAt) setTimeout(() => rcSendIn({ t: 'rc-screen', i: 1 }), rcTest.screenAt);
   if (rcTest.resetAt) setTimeout(() => { const p = peers.get(rcIn.peerId); if (p) { rcEv('teste: derruba a conexao'); wsSend({ t: 'sig', to: p.id, data: { reset: 1 } }); resetPeer(p, true); } }, rcTest.resetAt);
   if (rcTest.exitAt) setTimeout(() => rcCloseView(true, 'Você saiu do acesso remoto'), rcTest.exitAt);
