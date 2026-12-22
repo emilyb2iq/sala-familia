@@ -297,7 +297,7 @@ async function onSignal(from, data) {
       peer.ignoreOffer = !peer.polite && collision;
       peer.ev('rx-' + d.type + ' sig=' + pc.signalingState + ' col=' + collision + (peer.ignoreOffer ? ' IGNORADA' : ''));
       if (peer.ignoreOffer) return;
-      await pc.setRemoteDescription(d);
+      await pc.setRemoteDescription({ type: d.type, sdp: boostVideoSdp(d.sdp) });
       await flushCandidates(peer);
       if (d.type === 'offer') {
         // Primeira oferta recebida: agora sim coloca microfone e tela (entram na resposta).
@@ -368,6 +368,39 @@ function watchPeer(peer) {
 }
 
 // Limita taxa de envio para nao sufocar a internet de casa.
+// Tela comeca com banda boa e nunca cai abaixo de um minimo. Sem isso o Chrome
+// comeca bem baixo (tela parada gasta quase nada) e, quando a tela mexe, a
+// imagem fica borrada ate a banda subir de novo.
+function boostVideoSdp(sdp) {
+  if (typeof sdp !== 'string') return sdp;
+  const extra = 'x-google-start-bitrate=2500;x-google-min-bitrate=600';
+  const lines = sdp.split('\r\n');
+  const pts = new Set();
+  let inVideo = false;
+  for (const l of lines) {
+    if (l.startsWith('m=')) inVideo = l.startsWith('m=video');
+    const m = inVideo && /^a=rtpmap:(\d+) (H264|VP8|VP9|AV1)\//i.exec(l);
+    if (m) pts.add(m[1]);
+  }
+  if (!pts.size) return sdp;
+  const out = [];
+  const hasFmtp = new Set();
+  for (const l of lines) {
+    const f = /^a=fmtp:(\d+) (.*)$/.exec(l);
+    if (f && pts.has(f[1]) && !/x-google-start-bitrate/.test(f[2])) { out.push(l + ';' + extra); hasFmtp.add(f[1]); continue; }
+    if (f && pts.has(f[1])) hasFmtp.add(f[1]);
+    out.push(l);
+  }
+  // codec sem linha fmtp (ex.: VP8): cria logo depois do rtpmap
+  const res = [];
+  for (const l of out) {
+    res.push(l);
+    const m = /^a=rtpmap:(\d+) /.exec(l);
+    if (m && pts.has(m[1]) && !hasFmtp.has(m[1])) res.push('a=fmtp:' + m[1] + ' ' + extra);
+  }
+  return res.join('\r\n');
+}
+
 async function tuneSenders(pc) {
   for (const s of pc.getSenders()) {
     if (!s.track) continue;
@@ -379,10 +412,10 @@ async function tuneSenders(pc) {
         // Tela do acesso remoto: mais quadros e mais banda, para o mouse responder rapido.
         // Rapida: no maximo 1920 de largura (menos para comprimir e enviar = menos atraso).
         const st = s.track.getSettings ? s.track.getSettings() : {};
-        const sharp = rcOut.quality === 'nitida';
+        const sharp = rcOut.quality !== 'rapida'; // padrao: resolucao cheia
         const down = !sharp && st.width > 1920 ? st.width / 1920 : 1;
         p.encodings[0].scaleResolutionDownBy = down;
-        p.encodings[0].maxBitrate = sharp ? 8000000 : 5000000; p.encodings[0].maxFramerate = 60; p.encodings[0].priority = 'high'; p.encodings[0].networkPriority = 'high'; p.degradationPreference = 'maintain-framerate';
+        p.encodings[0].maxBitrate = sharp ? 8000000 : 5000000; p.encodings[0].maxFramerate = 60; p.encodings[0].priority = 'high'; p.encodings[0].networkPriority = 'high'; p.degradationPreference = sharp ? 'balanced' : 'maintain-framerate';
       } else { p.encodings[0].maxBitrate = 2200000; p.encodings[0].maxFramerate = 12; p.degradationPreference = 'maintain-resolution'; }
       await s.setParameters(p);
     } catch (e) { /* alguns campos podem nao ser aceitos */ }

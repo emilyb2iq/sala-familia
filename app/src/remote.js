@@ -74,7 +74,7 @@ function rcMessage(peer, m) {
     case 'rc-m': case 'rc-b': case 'rc-w': case 'rc-k': case 'rc-combo':
       if (rcOut.token && rcOut.peerId === peer.id) { rcRecv++; window.sala.rcIn(m); } else rcDrop++;
       break;
-    case 'rc-quality': if (rcOut.token && rcOut.peerId === peer.id) { rcOut.quality = m.q === 'nitida' ? 'nitida' : 'rapida'; tuneSenders(peer.pc); rcEv('imagem ' + rcOut.quality); } break;
+    case 'rc-quality': if (rcOut.token && rcOut.peerId === peer.id) { rcOut.quality = m.q === 'rapida' ? 'rapida' : 'nitida'; tuneSenders(peer.pc); rcEv('imagem ' + rcOut.quality); } break;
     case 'rc-screen': if (rcOut.token && rcOut.peerId === peer.id) rcSwitchScreen(Number(m.i)); break;
     case 'rc-release': if (rcOut.token && rcOut.peerId === peer.id) window.sala.rcRelease(); break;
     case 'rc-end-ctl': if (rcOut.token && rcOut.peerId === peer.id) rcStopOut(false, peer.name + ' saiu do acesso remoto'); break;
@@ -118,7 +118,7 @@ async function rcEncStats(p) {
     encMs: frames ? Math.round(d('totalEncodeTime') / frames * 1000) : null,
     sendMs: pk ? Math.round(d('totalPacketSendDelay') / pk * 1000) : null,
     kbps: Math.round(d('bytesSent') * 8 / 1000),
-    lim: o.qualityLimitationReason || '', impl: o.encoderImplementation || '', q: rcOut.quality || 'rapida',
+    lim: o.qualityLimitationReason || '', impl: o.encoderImplementation || '', q: rcOut.quality || 'nitida',
   };
 }
 
@@ -354,7 +354,7 @@ function rcOnGranted(peer, m) {
   rcIn.cur = Number(m.cur) || 0;
   rcIn.waiting = false;
   rcEv((first ? 'liberado por ' : 'retomado com ') + peer.name);
-  if (rcIn.quality === 'nitida') dcSend(peer, { t: 'rc-quality', q: 'nitida' });
+  if (rcIn.quality === 'rapida') dcSend(peer, { t: 'rc-quality', q: 'rapida' });
   rcOpenView();
   rcAttach();
   renderPeople();
@@ -391,7 +391,7 @@ function rcOpenView() {
   view.classList.remove('hidden');
   rcRenderScreens();
   rcBindInput();
-  $('rcQual').textContent = rcIn.quality === 'nitida' ? 'Imagem nítida' : 'Imagem rápida';
+  $('rcQual').textContent = rcIn.quality === 'rapida' ? 'Imagem rápida' : 'Imagem nítida';
   rcRefreshBar();
   setTimeout(() => $('rcStage').focus(), 30);
 }
@@ -467,7 +467,7 @@ async function rcStats() {
   if (rtt != null) {
     const parts = { rede: Math.round(rtt / 2), comprimir: en && en.encMs != null ? en.encMs : null, enviar: en && en.sendMs != null ? en.sendMs : null, fila: jb, abrir: dec };
     const tot = 17 + Object.values(parts).reduce((a, b) => a + (b || 0), 0); // +17: captura de um quadro
-    lat = 'atraso da imagem ~' + tot + ' ms';
+    lat = 'atraso da imagem ~' + tot + ' ms' + (en && en.kbps ? ' | ' + (en.kbps / 1000).toFixed(1) + ' Mbps' : '');
     const lim = en && en.lim === 'cpu' ? ' | limite: processador do PC de ' + rcIn.name : (en && en.lim === 'bandwidth' ? ' | limite: internet' : '');
     $('rcState').title = 'rede ' + parts.rede + ' | comprimir ' + parts.comprimir + ' | enviar ' + parts.enviar + ' | fila ' + parts.fila + ' | abrir ' + parts.abrir +
       ' ms\ncompressor: ' + ((en && en.impl) || '?') + ' | descompressor: ' + ((inb && inb.decoderImplementation) || '?') + ' | ' + ((en && en.kbps) || 0) + ' kbps';
@@ -577,9 +577,9 @@ function rcBindInput() {
 
   $('rcExit').onclick = () => rcCloseView(true, 'Você saiu do acesso remoto');
   $('rcQual').onclick = () => {
-    rcIn.quality = rcIn.quality === 'nitida' ? 'rapida' : 'nitida';
+    rcIn.quality = rcIn.quality === 'rapida' ? 'nitida' : 'rapida';
     rcSendIn({ t: 'rc-quality', q: rcIn.quality });
-    $('rcQual').textContent = rcIn.quality === 'nitida' ? 'Imagem nítida' : 'Imagem rápida';
+    $('rcQual').textContent = rcIn.quality === 'rapida' ? 'Imagem rápida' : 'Imagem nítida';
     stage.focus();
   };
   $('rcWin').onclick = () => { rcSendIn({ t: 'rc-combo', keys: ['MetaLeft'] }); stage.focus(); };
